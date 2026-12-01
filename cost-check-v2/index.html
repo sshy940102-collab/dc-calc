@@ -2415,14 +2415,15 @@ function xBook(sheets, stylesXml) {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
   return zipStore([{ name: "[Content_Types].xml", data: ct }, { name: "_rels/.rels", data: rels }, { name: "xl/workbook.xml", data: wb }, { name: "xl/_rels/workbook.xml.rels", data: wbRels }, { name: "xl/styles.xml", data: stylesXml }, ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.xml }))]);
 }
+let XPX = 7, XMG = 0.945;   // 2026-12-01 엑셀 실측: 실제 한 장 높이 ≈ 계산값의 95.5%   // 열 폭 1글자당 px (엑셀 실측 보정) · 페이지 높이 여유율
 /* 인쇄 페이지 나누기를 묶음 경계에만 (A4/A3 가로, 폭 1페이지 맞춤 기준 추정) · starts = 묶음 첫 행 번호들(오름차순), bh = 묶음 높이(pt), top = 첫 페이지 머리 높이, rep = 반복 머리글 높이 */
-function xBreaks(widths, hideG, paper, starts, lastR, bh, top, rep) {
-  const hg = new Set(hideG || []), px = widths.reduce((s, w, i) => s + (hg.has(i) ? 0 : Math.trunc(w * 7 + 5)), 0) * 0.75;
+function xBreaks(widths, hideG, paper, starts, lastR, bh, top, rep) {   // bh = 묶음 높이(pt) 숫자 또는 묶음별 배열
+  const hg = new Set(hideG || []), px = widths.reduce((s, w, i) => s + (hg.has(i) ? 0 : Math.trunc(w * XPX + 5)), 0) * 0.75;
   const [pw, ph] = paper === 8 ? [16.54, 11.69] : [11.69, 8.27];   // 가로 방향 인치
-  const sc = Math.min(1, Math.floor((pw - 0.6) * 72 / px * 100) / 100), H = (ph - 0.8) * 72 / sc * 0.96;   // 4% 여유
+  const sc = Math.min(1, Math.floor((pw - 0.6) * 72 / px * 100) / 100), H = (ph - 0.8) * 72 / sc * XMG;
   const out = []; let used = top;
   for (let k = 0; k < starts.length; k++) {
-    const h = (starts[k + 1] || lastR + 1) - starts[k] > 0 ? bh : 0;
+    const h = Array.isArray(bh) ? bh[k] : bh;
     if (used + h > H && k > 0) { out.push(starts[k] - 1); used = rep; }
     used += h;
   }
@@ -2456,7 +2457,9 @@ function rptXlsx(onlyShown) {
   // 글자 잘림 방지 (사용자 2026-12-01): 글 칸 폭 = 실제 글 길이에 맞춤 (상한까지), 상한 넘는 칸만 글자 축소(shrinkToFit)
   const vw = s => { let w = 0; for (const ch of String(s == null ? "" : s)) w += /[ㄱ-힝一-鿿]/.test(ch) ? 1.85 : /[①-⑳↑↓·→▸○%]/.test(ch) ? 1.6 : 1.1; return w; };
   const TX = new Map(), W1 = [10, 10, 12, 14, 9, 10, 10, 9, 8, 9, 19, 40, 9, 95, 40, 52, 5, 7], HG1 = [10, 14, 15, 16, 17];
-  const CAP = { 0: 22, 1: 22, 2: 24, 3: 34, 11: 90, 13: 140, 14: 70, 15: 80 }, MIN = { 0: 10.5, 1: 10, 2: 10, 3: 12, 11: 24, 13: 30, 14: 20, 15: 20 }, mx = {};
+  // 증감분석(L)·Impact 내용(N) = 폭 고정 + 줄바꿈 (넓으면 A4 폭 맞춤 배율이 작아져 글씨가 작아짐, 사용자 2026-12-01) → 줄 높이는 글 길이로 미리 계산
+  const WR = { 11: 44, 13: 62 };
+  const CAP = { 0: 22, 1: 22, 2: 24, 3: 34, 11: WR[11], 13: WR[13], 14: 70, 15: 80 }, MIN = { 0: 10.5, 1: 10, 2: 10, 3: 12, 11: WR[11], 13: WR[13], 14: 20, 15: 20 }, mx = {};
   for (const n of list) {
     const mm = rptMemo(n.key), au = rptAuto(n), ml = (mm.t || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean), room = 5 - au.length;   // 증감분석 = 자동 줄(검정) 먼저 + 작성 메모(빨강) 남은 줄에, 넘치면 마지막 줄에 " / "로 이어 붙임
     const t = { oc: rptOrgCells(n), lines: rptLines(n), im: rptImp(n), mm, io: rptIOTxt(n), memoL: [...au, ...(ml.length > room ? [...ml.slice(0, room - 1), ml.slice(room - 1).join(" / ")] : ml)], auN: au.length };
@@ -2466,9 +2469,12 @@ function rptXlsx(onlyShown) {
   }
   head.forEach((h, c) => { if (CAP[c] != null) mx[c] = Math.max(mx[c] || 0, vw(h) + 1.5); });
   for (const c in CAP) W1[c] = Math.round(Math.max(MIN[c], Math.min(CAP[c], mx[c] || MIN[c])) * 1.08 * 10) / 10;   // 엑셀이 폭을 약 7% 작게 잡음 (맑은 고딕 기준 실측)
-  const shk = (c, v) => CAP[c] != null && vw(v) * 1.12 + 1.5 > W1[c] ? 1 : 0;
+  const shk = (c, v) => !WR[c] && CAP[c] != null && vw(v) * 1.12 + 1.5 > W1[c] ? 1 : 0;
+  const nLn = (c, v) => !v ? 1 : Math.max(1, Math.ceil((vw(v) * 1.12 + 1) / (W1[c] / 1.08 - 1)));   // 줄바꿈 칸 줄 수 (단어 단위 줄바꿈 여유 포함)
+  const rowHt = () => 30;   // 모든 행 2줄 높이 고정 (사용자 C안 2026-12-01: 행 높이 균일, 페이지 늘어도 OK) · 2줄 넘는 글은 글자 8pt
+  const bH = [];
   for (const n of list) {
-    bStart.push(r + 1);
+    bStart.push(r + 1); bH.push(0);
     const m = n.m, bg = LVBG[n.lv], b = n.lv < 4 ? 1 : 0, { oc, lines, im, mm, io, memoL, auN } = TX.get(n), ciX = n.lv === 4 ? [null, rptCK(n.m, n.parent.m, "C") * 100, rptCK(n.m, n.parent.m, "V") * 100, null, null] : [];
     met.forEach(([nm, k, isR], j) => { r++;
       const sty = o => sty0(j === 0 ? Object.assign({}, o, { bd: BDL[n.lv] }) : o);   // 묶음 첫 줄 위에만 가로선
@@ -2486,17 +2492,18 @@ function rptXlsx(onlyShown) {
         xCell(r, 8, gr, sty({ b, bg, nf: "dp", h: typeof gr === "number" ? "general" : "center", c: sgn(gr, 0.0005) })),
         xCell(r, 9, ciX[j] == null ? "" : ciX[j], sty({ b, bg, nf: "pp", c: ciX[j] == null ? "" : sgn(-ciX[j]) })),
         xCell(r, 10, rptDgTxt(n), sty({ b, bg: DGBG[n.dg] || bg, h: "center", c: hide ? (DGBG[n.dg] || bg || "FFFFFF") : (n.dg === "G" ? "2E7D32" : DGBG[n.dg] ? "C00000" : "") })),
-        xCell(r, 11, memoL[j] || "", sty({ bg, h: "left", c: j >= auN ? "C00000" : "", q: 1, sh: shk(11, memoL[j]) })),   // quotePrefix = 엑셀 '- 처럼 텍스트 고정 (편집 시 수식으로 안 바뀜)
+        xCell(r, 11, memoL[j] || "", sty({ bg, h: "left", c: j >= auN ? "C00000" : "", q: 1, w: 1, sz: nLn(11, memoL[j]) > 2 ? 8 : undefined })),   // quotePrefix = 엑셀 '- 처럼 텍스트 고정 (편집 시 수식으로 안 바뀜)
         xCell(r, 12, im.v[j] == null ? "" : im.v[j], sty({ b, bg, nf: "dn", c: sgn(im.v[j]) })),
-        xCell(r, 13, im.t[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(13, im.t[j]) })),
+        xCell(r, 13, im.t[j] || "", sty({ bg, h: "left", c: "404040", w: 1, sz: nLn(13, im.t[j]) > 2 ? 8 : undefined })),
         xCell(r, 14, lines[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(14, lines[j]) })),
         xCell(r, 15, io[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(15, io[j]) })),
         tc(mm.ok ? "○" : "", { col: 16, rep: 1 }),
         tc(RPT_LV[n.lv], { col: 17, rep: 1, c: "7F7F7F" })];
-      X.push(`<row r="${r}">${cells.join("")}</row>`); });
+      const ht = rowHt(); bH[bH.length - 1] += ht;
+      X.push(`<row r="${r}" ht="${ht}" customHeight="1">${cells.join("")}</row>`); });
   }
   // A4 가로 인쇄 (사용자 2026-12-01): K 진단 · O~R 비용세부항목·SKU IN·OUT·확인·구분 = 그룹으로 접어 둠 (화면에선 + 눌러 펼침, 접힌 채 인쇄하면 빠짐)
-  const sh1 = xSheet(X, nC, r, hr, W1, false, 9, HG1, xBreaks(W1, HG1, 9, bStart, r, 5 * 16.5, 24 + 18 + 30, 30));   // 묶음(5줄)이 페이지 사이에서 안 잘리게
+  const sh1 = xSheet(X, nC, r, hr, W1, false, 9, HG1, xBreaks(W1, HG1, 9, bStart, r, bH, 24 + 18 + 30, 30));   // 묶음(5줄)이 페이지 사이에서 안 잘리게
   // 시트2: 제품 줄 아래 상세 (조직 기준 = 소분류·세분류·SKU / 제품 기준 = 채널(팀·부문)·SKU), 평평한 표 — 열 값은 그 묶음 안 값이 하나면 표시
   const sp = rptSp(), dp = rptDp(), I = R.I, kbl = R.vw === "prd" ? "제품" : R.md === "b" ? "부문" : R.md === "t" ? "팀" : "채널";
   const h2 = ["부문", "팀", "채널", "대분류", "소분류", "세분류", "SKU", "단계", "SKU 구분", `진단(${R.X.dims[R.ci] || "대분류"})`, `매출 ${y0}`, `매출 ${y1}`, "매출 증감", "증감율", `비용율 ${y0}`, `비용율 ${y1}`, "비용율 증감", `비용율 기여도(${kbl})`,
