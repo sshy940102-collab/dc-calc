@@ -2415,14 +2415,27 @@ function xBook(sheets, stylesXml) {
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
   return zipStore([{ name: "[Content_Types].xml", data: ct }, { name: "_rels/.rels", data: rels }, { name: "xl/workbook.xml", data: wb }, { name: "xl/_rels/workbook.xml.rels", data: wbRels }, { name: "xl/styles.xml", data: stylesXml }, ...sheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: s.xml }))]);
 }
-function xSheet(rowsX, nC, lastR, hr, widths, grid, paper, hideG) {   // paper 9 = A4, 8 = A3   // grid = 눈금선 표시 (보고서 시트는 끔) · hideG = 그룹 묶고 접어 둘 열 번호들 (+ 누르면 펼침, 접힌 채로 인쇄하면 안 나옴)
+/* 인쇄 페이지 나누기를 묶음 경계에만 (A4/A3 가로, 폭 1페이지 맞춤 기준 추정) · starts = 묶음 첫 행 번호들(오름차순), bh = 묶음 높이(pt), top = 첫 페이지 머리 높이, rep = 반복 머리글 높이 */
+function xBreaks(widths, hideG, paper, starts, lastR, bh, top, rep) {
+  const hg = new Set(hideG || []), px = widths.reduce((s, w, i) => s + (hg.has(i) ? 0 : Math.trunc(w * 7 + 5)), 0) * 0.75;
+  const [pw, ph] = paper === 8 ? [16.54, 11.69] : [11.69, 8.27];   // 가로 방향 인치
+  const sc = Math.min(1, Math.floor((pw - 0.6) * 72 / px * 100) / 100), H = (ph - 0.8) * 72 / sc * 0.96;   // 4% 여유
+  const out = []; let used = top;
+  for (let k = 0; k < starts.length; k++) {
+    const h = (starts[k + 1] || lastR + 1) - starts[k] > 0 ? bh : 0;
+    if (used + h > H && k > 0) { out.push(starts[k] - 1); used = rep; }
+    used += h;
+  }
+  return out;
+}
+function xSheet(rowsX, nC, lastR, hr, widths, grid, paper, hideG, brks) {   // paper 9 = A4, 8 = A3   // grid = 눈금선 표시 (보고서 시트는 끔) · hideG = 그룹 묶고 접어 둘 열 번호들 (+ 누르면 펼침, 접힌 채로 인쇄하면 안 나옴)
   const hg = new Set(hideG || []);
   return { hr, xml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <sheetPr>${hg.size ? '<outlinePr summaryBelow="0" summaryRight="1"/>' : ""}<pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${colL(nC - 1)}${lastR}"/><sheetViews><sheetView workbookViewId="0" zoomScale="90"${grid ? "" : ' showGridLines="0"'}><pane ySplit="${hr}" topLeftCell="A${hr + 1}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
 <sheetFormatPr defaultRowHeight="16.5"${hg.size ? ' outlineLevelCol="1"' : ""}/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"${hg.has(i) ? ' hidden="1" outlineLevel="1"' : hg.has(i - 1) ? ' collapsed="1"' : ""}/>`).join("")}</cols>
 <sheetData>${rowsX.join("")}</sheetData><autoFilter ref="A${hr}:${colL(nC - 1)}${lastR}"/>
-<pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="${paper || 9}" orientation="landscape" fitToWidth="1" fitToHeight="0"/>
+<pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="${paper || 9}" orientation="landscape" fitToWidth="1" fitToHeight="0"/>${brks && brks.length ? `<rowBreaks count="${brks.length}" manualBreakCount="${brks.length}">${brks.map(b => `<brk id="${b}" max="16383" man="1"/>`).join("")}</rowBreaks>` : ""}
 </worksheet>`, filterRef: `$A$${hr}:$${colL(nC - 1)}$${lastR}` };
 }
 const xCell = (r, c, v, s) => { const ref = colL(c) + r; if (v == null || v === "") return `<c r="${ref}" s="${s}"/>`; if (typeof v === "number") return isFinite(v) ? `<c r="${ref}" s="${s}"><v>${v}</v></c>` : `<c r="${ref}" s="${s}"/>`; return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xe(v)}</t></is></c>`; };
@@ -2439,7 +2452,9 @@ function rptXlsx(onlyShown) {
   X.push(`<row r="${hr}" ht="30" customHeight="1">${head.map((h, i) => xCell(hr, i, h, sty({ b: 1, c: "FFFFFF", bg: "1F3864", h: "center", w: 1 }))).join("")}</row>`);
   const BDL = ["", "T", "t", "t", "h"];
   const met = [["총매출", "S", 0], ["비용(%)", "c", 1], ["원가(%)", "v", 1], ["공헌이익", "M", 0], ["(%)", "m", 1]];
+  const bStart = [];
   for (const n of list) {
+    bStart.push(r + 1);
     const m = n.m, bg = LVBG[n.lv], b = n.lv < 4 ? 1 : 0, oc = rptOrgCells(n), lines = rptLines(n), im = rptImp(n), mm = rptMemo(n.key), io = rptIOTxt(n), ciX = n.lv === 4 ? [null, rptCK(n.m, n.parent.m, "C") * 100, rptCK(n.m, n.parent.m, "V") * 100, null, null] : [];
     // 증감분석 = 자동 줄(검정) 먼저 + 작성 메모(빨강) 남은 줄에, 넘치면 마지막 줄에 " / "로 이어 붙임
     const au = rptAuto(n), ml = (mm.t || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean), room = 5 - au.length;
@@ -2470,7 +2485,8 @@ function rptXlsx(onlyShown) {
       X.push(`<row r="${r}">${cells.join("")}</row>`); });
   }
   // A4 가로 인쇄 (사용자 2026-12-01): K 진단 · O~R 비용세부항목·SKU IN·OUT·확인·구분 = 그룹으로 접어 둠 (화면에선 + 눌러 펼침, 접힌 채 인쇄하면 빠짐)
-  const sh1 = xSheet(X, nC, r, hr, [10, 10, 12, 14, 9, 10, 10, 9, 8, 9, 19, 40, 9, 95, 40, 52, 5, 7], false, 9, [10, 14, 15, 16, 17]);
+  const W1 = [10, 10, 12, 14, 9, 10, 10, 9, 8, 9, 19, 40, 9, 95, 40, 52, 5, 7], HG1 = [10, 14, 15, 16, 17];
+  const sh1 = xSheet(X, nC, r, hr, W1, false, 9, HG1, xBreaks(W1, HG1, 9, bStart, r, 5 * 16.5, 24 + 18 + 30, 30));   // 묶음(5줄)이 페이지 사이에서 안 잘리게
   // 시트2: 제품 줄 아래 상세 (조직 기준 = 소분류·세분류·SKU / 제품 기준 = 채널(팀·부문)·SKU), 평평한 표 — 열 값은 그 묶음 안 값이 하나면 표시
   const sp = rptSp(), dp = rptDp(), I = R.I, kbl = R.vw === "prd" ? "제품" : R.md === "b" ? "부문" : R.md === "t" ? "팀" : "채널";
   const h2 = ["부문", "팀", "채널", "대분류", "소분류", "세분류", "SKU", "단계", "SKU 구분", `진단(${R.X.dims[R.ci] || "대분류"})`, `매출 ${y0}`, `매출 ${y1}`, "매출 증감", "증감율", `비용율 ${y0}`, `비용율 ${y1}`, "비용율 증감", `비용율 기여도(${kbl})`,
