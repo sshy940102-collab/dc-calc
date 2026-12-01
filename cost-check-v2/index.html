@@ -385,17 +385,19 @@ button{background:var(--accent);border-radius:8px}button.sec{background:#f1f5f9;
     <div class="help">
       <b>진단</b> ① 비용율↑ + 매출↓ · ② 비용율↑ + 매출 증가율 &lt; 상위(채널합 등) 증가율 (상위가 역성장이면 0%) · ③ 비용율↓(동일) + 매출↓로 CM↓ &nbsp;|&nbsp;
       <b>추진방향</b> 진단 아님 + 비용율↓(동일) + CM↑ ((검증필요) = 매출 증가율이 상위보다 10%p 이상 높음) · 나머지 = 기타<br>
-      <b>Impact</b> ΔCM = 매출효과(매출 증감 × 26년 CM율) + 비용효과(−비용율 증감 × 27년 매출) + 원가효과(−원가율 증감 × 27년 매출) · 대분류 줄 클릭 = 소분류 → SKU 펼치기<br>
+      <b>Impact</b> ΔCM = 매출효과(매출 증감 × 26년 CM율) + 비용효과(−비용율 증감 × 27년 매출) + 원가효과(−원가율 증감 × 27년 매출) · 제품 줄 클릭 = 하위 펼치기 (조직 기준: 소분류 → 세분류 → SKU / 제품 기준: 채널(팀·부문) → SKU)<br>
+      <b>보는 기준</b> 조직 기준 = 채널(팀·부문) → 대분류/소분류 줄, Impact 내용 = 소분류/세분류 · 제품 기준(전사) = 대분류/소분류 줄(전사 합), Impact 내용·기여도 = 채널(팀·부문)별 (합 = 그 제품 Δ) · 메모는 기준·단위별로 따로 저장<br>
       <b>비용세부항목</b> = 매출·DC율·장려금율·판관비율·원가율 증감 (자동) · <b>증감분석 (작성)</b> = 직접 쓰는 칸, 자동 저장 → 엑셀 증감분석 열 · <b>기여도(%p)</b> = 비용율·원가율 칸 아래: 채널 Δ율 중 그 대분류·소분류·SKU 몫 (비중 반영, 합 = 채널 Δ율) · <b>SKU IN·OUT</b> = 채널 안 SKU 기준 IN(26 매출 없음)·OUT(27 매출 없음)·유지
     </div>
     <div class="row">
       <label class="f" style="flex:1;min-width:360px">엑셀 기준 문구<input type="text" id="rptBase"></label>
       <button id="rptXl">📥 보고서 엑셀</button>
-      <span id="rsBtns" style="display:none;gap:6px"><button class="sec" id="rsXl" title="예전 9 보고서(부문) 요약 양식: 부문 → 팀, 지표 5줄">📥 요약 엑셀 (부문→팀)</button><button class="sec" id="rbXl" title="운영방향 양식 (부문별 시트, Account 자동 · Product 작성용 빈칸)">📥 운영방향 엑셀</button></span>
+      <span id="rsBtns" style="display:none;gap:6px"><button class="sec" id="rbXl" title="운영방향 양식 (부문별 시트, Account 자동 · Product 작성용 빈칸)">📥 운영방향 엑셀</button></span>
       <button class="sec" id="rptMemoClr" title="메모·확인 체크 전부 지우기">🗑 메모 초기화</button>
     </div>
   </div>
   <div class="toolbar">
+    <span class="grp" id="rptVw"></span>
     <span class="grp rptch" id="rptChips"></span>
     <label class="f">보는 줄<select id="rptLv"><option value="all">전체 (합계+대분류)</option><option value="cat">채널×대분류만</option><option value="sum">합계 줄만</option></select></label>
     <span id="rptSel" style="display:contents"></span>
@@ -628,7 +630,7 @@ function flatToPivot(rows) {
   const pick = re => dimC.filter(c => re.test(H[c]));
   const skuCode = dimC.find(c => /^(SKU|제품번호|제품코드|자재(코드|번호)?)$/i.test(H[c])), skuName = dimC.find(c => /^(SKU|제품|자재)\s*명$|^(제품|SKU)\s*Name$/i.test(H[c]));
   const used = new Set(), ord = [];
-  for (const re of [/부문/, /^팀/, /채널/, /대분류|대카테고리/, /소분류|소카테고리/]) for (const c of pick(re)) if (!used.has(c) && c !== skuCode && c !== skuName) { used.add(c); ord.push(c); }
+  for (const re of [/부문/, /^팀/, /채널/, /대분류|대카테고리/, /소분류|소카테고리/, /세분류|세카테고리/]) for (const c of pick(re)) if (!used.has(c) && c !== skuCode && c !== skuName) { used.add(c); ord.push(c); }
   const rest = dimC.filter(c => !used.has(c) && c !== skuCode && c !== skuName);
   const hasSku = skuCode != null || skuName != null;
   const dims = [...ord.map(c => H[c]), ...rest.map(c => H[c]), ...(hasSku ? ["SKU"] : [])];
@@ -2071,16 +2073,16 @@ function impXlsx(mix) {
 }
 function pzFileName(sfx) { return `증감요인분석_${(ST.mode === "p" ? "제품" : "채널")}_${sfx}_${new Date().toISOString().slice(0, 10)}.xlsx`.replace(/[\\\/:*?"<>|]/g, "_"); }
 /* ---------- 7. 보고서: 26년 vs 27년 Account × Category (연간 누계) ---------- */
-const RPT = { data: null, mode: "c", open: new Set(), memo: {}, f: "all", lv: "all", sel: ["", "", "", "", ""], unchk: false };
+const RPT = { data: null, mode: "c", open: new Set(), memo: {}, f: "all", lv: "all", sel: ["", "", "", "", "", ""], unchk: false };
 /* 목록 조회 박스 (부문 → 팀 → 채널 → 대분류 → 소분류, 위 선택에 맞춰 아래 목록 좁힘) */
 function rptSelBox() {
   const box = $("#rptSel"); if (!box) return;
   const R = rptData(); if (!R) { box.innerHTML = ""; return; }
-  const I = R.I, idx = [I.b, I.t, I.c, I.big, I.sm], nm = ["부문", "팀", "채널", "대분류", "소분류"], S = RPT.sel;
+  const I = R.I, idx = [I.b, I.t, I.c, I.big, I.sm, I.se], nm = ["부문", "팀", "채널", "대분류", "소분류", "세분류"], S = RPT.sel;
   const cmpS = (a, b) => String(a).localeCompare(String(b), "ko", { numeric: true });
   let Ls = R.X.leaves; const H = [];
   idx.forEach((ix, k) => {
-    if (ix < 0 || (k === 2 && R.md !== "c") || (k === 1 && R.md === "b")) { S[k] = ""; return; }   // 보고서(팀)은 채널 단계 없음, 보고서(부문)은 팀·채널 없음
+    if (ix < 0 || (k === 2 && R.md !== "c") || (k === 1 && R.md === "b") || (k < 3 && R.vw === "prd")) { S[k] = ""; return; }   // 보고서(팀)은 채널 단계 없음, 보고서(부문)은 팀·채널 없음, 제품 기준(전사)은 조직 선택 없음
     const opts = [...new Set(Ls.map(L => L.d[ix]))].sort(cmpS);
     if (S[k] && !opts.includes(S[k])) S[k] = "";
     H.push(`<label class="f">${esc(R.X.dims[ix] || nm[k])}<select data-rsel="${k}" style="max-width:150px"><option value="">전체</option>${opts.map(o => `<option${o === S[k] ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`);
@@ -2099,7 +2101,7 @@ const rptSp = () => !!(DC0 && DC0.mf && (DC0.mf.Q || DC0.mf.J));   // DC·장려
 const rptDp = () => !!(DC0 && DC0.mf && (DC0.mf.D || DC0.mf.P));
 function rptIdx(X) {
   const fi = re => X.dims.findIndex(d => re.test(d));
-  return { b: fi(/부문/), t: fi(/팀/), c: fi(/채널/), big: fi(/대분류|대카테고리/), sm: fi(/소분류|소카테고리/), sku: (i => i >= 0 ? i : X.nd - 1)(fi(/제품번호|SKU|Name/i)) };
+  return { b: fi(/부문/), t: fi(/팀/), c: fi(/채널/), big: fi(/대분류|대카테고리/), sm: fi(/소분류|소카테고리/), se: fi(/세분류|세카테고리/), sku: (i => i >= 0 ? i : X.nd - 1)(fi(/제품번호|SKU|Name/i)) };
 }
 /* 연도 전체 누계 (월별 자료 = 그 해 모든 달, 반기 자료 = 모든 기간) */
 function rptSum(Ls, X, y) { const o = z8(); for (const L of Ls) { const v = L.v[y]; if (!v) continue; for (const s of X.subs) { const x = v[s]; if (x) for (const k in o) o[k] += x[k] || 0; } } return o; }
@@ -2126,30 +2128,55 @@ function rptDiag(m, pg) {
   return "E";
 }
 /* md "c" = 보고서(채널): 부문합 → 팀계 → 채널합 → 채널×대분류 · "t" = 보고서(팀): 부문합 → 팀계 → 팀×대분류 (채널 단계 없음) · "b" = 보고서(부문): 부문합 → 부문×대분류 · 모두 캐시 */
+/* 보는 기준 vw: "org" 조직 기준 (조직 → 제품 줄, Impact 내용 = 아래 제품 단계) / "prd" 제품 기준 (전사 제품 줄, Impact 내용 = 탭 단위 조직: 채널·팀·부문)
+   단위 un: "big" 대분류 / "sm" 소분류 · md를 직접 넘기는 호출(운영방향 엑셀 등)은 항상 조직+대분류 */
 function rptData(md) {
+  const vw = md ? "org" : (RPT.view || "org"), un0 = md ? "big" : (RPT.unit || "big");
   md = md || RPT.mode || "c";
-  if (RPT.data && RPT.data[md]) return RPT.data[md];
   const X = DC0; if (!X) return null;
-  const I = rptIdx(X), y0 = X.y0, y1 = X.y1;
+  const I = rptIdx(X), un = un0 === "sm" && I.sm >= 0 ? "sm" : "big", ck = md + "|" + vw + "|" + un;
+  if (RPT.data && RPT.data[ck]) return RPT.data[ck];
+  const y0 = X.y0, y1 = X.y1, ci = un === "sm" ? I.sm : I.big;
+  const oi = md === "b" ? I.b : md === "t" ? I.t : I.c;   // 제품 기준 Impact 내용 단위 = 탭 단위 조직
+  const ki = vw === "prd" ? (oi >= 0 ? oi : I.sku) : un === "sm" ? (I.se >= 0 ? I.se : I.sku) : (I.sm >= 0 ? I.sm : I.sku);   // Impact 내용·자동 줄·드릴 첫 단계
+  const kn = ki === I.sku ? "SKU" : X.dims[ki] || "";
+  const pre = vw === "org" && un === "big" ? "" : (vw === "prd" ? "P" : "O") + un + ":";   // 메모 키 (기존 조직+대분류는 예전 키 그대로)
   const cmpS = (a, b) => String(a).localeCompare(String(b), "ko", { numeric: true });
   const grp = (Ls, i) => { const m = new Map(); for (const L of Ls) { const k = i >= 0 ? L.d[i] : ""; (m.get(k) || m.set(k, []).get(k)).push(L); } return [...m.entries()].sort((x, y) => cmpS(x[0], y[0])); };
-  const node = (lv, org, cat, L, parent) => { const n = { lv, org, cat, L, m: rptM(rptSum(L, X, y0), rptSum(L, X, y1)), key: [lv, ...org, cat].join("|"), parent };
+  const node = (lv, org, cat, L, parent) => { const n = { lv, org, cat, L, m: rptM(rptSum(L, X, y0), rptSum(L, X, y1)), key: pre + [lv, ...org, cat].join("|"), parent };
     n.pg = parent ? parent.m.gS : null; n.dg = rptDiag(n.m, n.pg); n.warn = n.dg === "G" && n.pg != null && n.m.gS != null && n.m.gS >= n.pg + 0.10; return n; };
   const tot = node(0, ["", "", ""], "", X.leaves, null), rows = [];
   const add = n => { if (rptLive(n.m)) rows.push(n); return n; };
-  for (const [b, Lb] of grp(X.leaves, I.b)) {
+  if (vw === "prd") {   // 전사합 → (소분류 단위면 대분류합) → 제품 줄
+    const nT = add(node(1, ["전사", "", ""], "", X.leaves, null));
+    if (un === "sm") for (const [g, Lg] of grp(X.leaves, I.big)) { const ng = add(node(2, ["전사", "", ""], g, Lg, nT)); ng.big = g; for (const [s, Ls] of grp(Lg, ci)) { const n = add(node(4, ["전사", "", ""], s, Ls, ng)); n.big = g; } }
+    else for (const [g, Lg] of grp(X.leaves, ci)) { const n = add(node(4, ["전사", "", ""], g, Lg, nT)); n.big = g; }
+  } else for (const [b, Lb] of grp(X.leaves, I.b)) {
     const nb = I.b >= 0 ? add(node(1, [b, "", ""], "", Lb, tot)) : tot;
-    if (md === "b") { for (const [g, Lg] of grp(Lb, I.big)) add(node(4, [b, "", ""], g, Lg, nb)); continue; }
+    if (md === "b") { for (const [g, Lg] of grp(Lb, ci)) add(node(4, [b, "", ""], g, Lg, nb)); continue; }
     for (const [t, Lt] of grp(Lb, I.t)) {
       const nt = I.t >= 0 ? add(node(2, [b, t, ""], "", Lt, nb)) : nb;
-      if (md === "t") { for (const [g, Lg] of grp(Lt, I.big)) add(node(4, [b, t, ""], g, Lg, nt)); continue; }
+      if (md === "t") { for (const [g, Lg] of grp(Lt, ci)) add(node(4, [b, t, ""], g, Lg, nt)); continue; }
       for (const [c, Lc] of grp(Lt, I.c)) {
         const nc = add(node(3, [b, t, c], "", Lc, nt));
-        for (const [g, Lg] of grp(Lc, I.big)) add(node(4, [b, t, c], g, Lg, nc));
+        for (const [g, Lg] of grp(Lc, ci)) add(node(4, [b, t, c], g, Lg, nc));
       }
     }
   }
-  return (RPT.data = RPT.data || {})[md] = { md, X, I, tot, rows, y0, y1, nA: monthsOf(X, y0).length, nB: monthsOf(X, y1).length, mon: isMonthly(X) };
+  const R = { md, vw, un, ci, ki, kn, oi, X, I, tot, rows, y0, y1, nA: monthsOf(X, y0).length, nB: monthsOf(X, y1).length, mon: isMonthly(X) };
+  for (const n of rows) n.R = R; tot.R = R;
+  return (RPT.data = RPT.data || {})[ck] = R;
+}
+const rptR = n => (n && n.R) || rptData();
+/* 기여도·Impact 내용 기준: 조직 기준 제품 줄 = 상위(채널·팀·부문) 기준 / 그 외 = 자기 줄 기준 (하위 합 = 자기 Δ) */
+const rptBase = n => rptR(n).vw === "org" && n.lv === 4 ? n.parent.m : n.m;
+/* 표 왼쪽 4칸 머리글 (rptOrgCells와 짝) */
+const rptHead = R => R.vw === "prd" ? ["구분", R.X.dims[R.I.big] || "대분류", R.un === "sm" ? R.X.dims[R.I.sm] || "소분류" : "", ""] : [R.X.dims[R.I.b] || "부문", R.X.dims[R.I.t] || "팀", R.X.dims[R.I.c] || "채널", R.X.dims[R.ci] || "대분류"];
+/* 드릴 단계 [[dim, 목록 조회 선택값, 표시]] (SKU 앞까지) */
+function rptChain(R) {
+  const I = R.I;
+  if (R.vw === "prd") return R.oi >= 0 ? [[R.oi, "", "└ "]] : [];
+  return (R.un === "sm" ? [[I.se, RPT.sel[5], "└ "]] : [[I.sm, RPT.sel[4], "└ "], [I.se, RPT.sel[5], "· "]]).filter(c => c[0] >= 0);
 }
 /* 하위(소분류·SKU) 묶음 */
 function rptKids(Ls, i, X) {
@@ -2159,7 +2186,7 @@ function rptKids(Ls, i, X) {
 /* CM 증감에 기여 큰 소분류 TOP3 (CM↑ 줄 = 늘린 순, CM↓ 줄 = 줄인 순) */
 function rptTop(n) {
   if (n._top) return n._top;
-  const R = rptData(), i = R.I.sm >= 0 ? R.I.sm : R.I.sku, pos = n.m.dM >= 0;
+  const R = rptR(n), i = R.ki, pos = n.m.dM >= 0;
   return n._top = rptKids(n.L, i, R.X).map(x => ({ k: x.k, v: x.m.dM })).filter(x => pos ? x.v >= 0.05 : x.v <= -0.05).sort((x, y) => pos ? y.v - x.v : x.v - y.v).slice(0, 3);
 }
 /* 추진방향 칸 (지표 5줄에 한 줄씩): 매출 · DC율 · 장려금율 · 판관비율 · 원가율 */
@@ -2178,7 +2205,7 @@ function rptLines(n) {
 /* Impact: 숫자 5개 + 내용 5개 (총매출 줄=매출효과, 비용 줄=비용효과, 원가 줄=원가효과, 공헌이익 줄=ΔCM, CM% 줄=소분류 TOP3) */
 function rptImp(n, scOrg) {   // scOrg = 요약 탭: 소분류 대신 하위 조직(팀·채널) 기준
   const m = n.m, top = scOrg ? [] : rptTop(n);
-  const tt = scOrg ? (scOrg.M ? "CM " + scOrg.M : "") : top.length ? `CM${m.dM >= 0 ? "↑" : "↓"} 소분류: ` + top.map(x => `${x.k} ${fD(x.v)}`).join(" · ") : "";
+  const tt = scOrg ? (scOrg.M ? "CM " + scOrg.M : "") : top.length ? `CM${m.dM >= 0 ? "↑" : "↓"} ${rptR(n).kn}: ` + top.map(x => `${x.k} ${fD(x.v)}`).join(" · ") : "";
   const sc = scOrg || rptSmCh(n);
   if (m.st) return { v: [null, null, null, m.dM, null], t: [sc.S ? "매출 " + sc.S : "", "", "", m.st === "N" ? "CM 증감 (신규)" : m.st === "Z" ? "CM 증감 (매출없음)" : "CM 증감 (종료)", tt] };
   // 괄호 = 항목별 단순 금액 증감 (27 − 26, 사용자 요청 2026-11-25) · 비용효과 숫자(CM 영향)와는 다른 값
@@ -2189,8 +2216,8 @@ function rptImp(n, scOrg) {   // scOrg = 요약 탭: 소분류 대신 하위 조
 /* Impact 내용용 소분류별 증감: 매출 = 금액, 비용·원가 = 이 줄 Δ율에 대한 기여 %p (소분류 합 = 줄 Δ율) · ↑ 2개 / ↓ 2개 */
 function rptSmCh(n) {
   if (n._sc) return n._sc;
-  const R = rptData(), i = R.I.sm >= 0 ? R.I.sm : R.I.sku;
-  return n._sc = rptChg(n.lv === 4 ? n.parent.m : n.m, rptKids(n.L, i, R.X));   // 채널×대분류 줄은 채널 기준 (소분류 합 = 그 줄 기여도)
+  const R = rptR(n);
+  return n._sc = rptChg(rptBase(n), rptKids(n.L, R.ki, R.X));   // 조직 기준 제품 줄은 채널 기준 (하위 합 = 그 줄 기여도) · 제품 기준은 자기 줄 기준 (채널 합 = 제품 Δ)
 }
 /* kids [{k, m}] → ↑↓ 문구 (매출 금액, 비용율·원가율 기여 %p, CM 금액) */
 function rptChg(m, kids) {
@@ -2218,14 +2245,14 @@ function rptPickSum(rows, key, tot, th) {
 /* 증감분석 자동 줄 (검은 글자): 매출 금액 · 비용/원가 = 소분류 자기 율 Gap (27율 − 26율, 사용자 요청 2026-11-25; 고르는 기준은 기여도 %p 합) · CM 금액 */
 function rptAuto(n) {
   if (n._au) return n._au;
-  const m = n.m, rows = rptSmCh(n).rows, L = [];
+  const m = n.m, rows = rptSmCh(n).rows, L = [], R0 = rptR(n), nk = R0.ki === R0.I.se ? (s => String(s || "")) : rptNick;   // 세분류는 이름 그대로 (줄이면 "라떼 30T"·"라떼(제로) 30T"가 둘 다 "30T")
   const gap = (r, k) => r.st === "N" ? "(신규)" : r.st === "X" ? "(종료)" : r[k] == null ? "-" : fPP(r[k]);
-  const ln = (nm, key, tot, th, fmt) => { const p = rptPickSum(rows, key, tot, th); if (p.length) L.push(`- ${nm} : ` + p.map(r => `${rptNick(r.k)} ${fmt(r)}`).join(", ")); };
+  const ln = (nm, key, tot, th, fmt) => { const p = rptPickSum(rows, key, tot, th); if (p.length) L.push(`- ${nm} : ` + p.map(r => `${nk(r.k)} ${fmt(r)}`).join(", ")); };
   ln("매출", "s", m.dS, 0.51, r => fD(r.s));   // 반올림하면 0으로 보이는 것(±0.5 이하)은 제외
-  const cb = n.lv === 4 ? n.parent.m : m;
+  const cb = rptBase(n);
   if (!cb.st) {
-    ln("비용", "c", n.lv === 4 ? rptCK(m, cb, "C") : m.dc, 0.00051, r => gap(r, "dc"));
-    ln("원가", "v", n.lv === 4 ? rptCK(m, cb, "V") : m.dv, 0.00051, r => gap(r, "dv"));
+    ln("비용", "c", cb !== m ? rptCK(m, cb, "C") : m.dc, 0.00051, r => gap(r, "dc"));
+    ln("원가", "v", cb !== m ? rptCK(m, cb, "V") : m.dv, 0.00051, r => gap(r, "dv"));
   }
   ln("CM", "mm", m.dM, 0.51, r => fD(r.mm));
   return n._au = L;
@@ -2239,8 +2266,8 @@ const rptCI = (m, P) => rptCK(m, P, "C");
 /* SKU IN·OUT: 줄 안 SKU(채널 기준)를 IN(26 매출 없음)·OUT(27 매출 없음)·유지로 나눠 매출·CM 증감 (세 개 합 = 줄 증감) */
 function rptIO(n) {
   if (n._io) return n._io;
-  const R = rptData(), I = R.I, e = 1e-9, g = new Map();
-  for (const L of n.L) { const k = (R.md === "b" ? [I.b, I.sku] : R.md === "t" ? [I.b, I.t, I.sku] : [I.b, I.t, I.c, I.sku]).map(i => i >= 0 ? L.d[i] : "").join("\u0001"); (g.get(k) || g.set(k, []).get(k)).push(L); }
+  const R = rptR(n), I = R.I, e = 1e-9, g = new Map();
+  for (const L of n.L) { const k = (R.vw === "prd" ? [I.sku] : R.md === "b" ? [I.b, I.sku] : R.md === "t" ? [I.b, I.t, I.sku] : [I.b, I.t, I.c, I.sku]).map(i => i >= 0 ? L.d[i] : "").join("\u0001"); (g.get(k) || g.set(k, []).get(k)).push(L); }
   const o = { I: { n: 0, dS: 0, dM: 0, sk: new Map() }, O: { n: 0, dS: 0, dM: 0, sk: new Map() }, K: { n: 0, dS: 0, dM: 0, sk: new Map() } };
   for (const Ls of g.values()) {
     const a = rptSum(Ls, R.X, R.y0), b = rptSum(Ls, R.X, R.y1), z = Math.abs(a.S) <= e && Math.abs(b.S) <= e;
@@ -2256,7 +2283,7 @@ const rptSkuNm = s => { let t = String(s || "").replace(/^\s*\d{5,}\s+/, "").rep
 /* 줄 1 = IN, 줄 2 = OUT (유지는 표시 안 함) · 대표 SKU 2개 + 외 n */
 const rptIOTxt = n => { const o = rptIO(n), f = (nm, x) => `${nm} ${x.n}개 · 매출 ${fD(x.dS)} · CM ${fD(x.dM)} (${x.top.slice(0, 2).map(([k, v]) => `${rptSkuNm(k)} ${fD(v.dS)}`).join(", ")}${x.n > 2 ? ` 외 ${x.n - 2}` : ""})`; return [o.I.n ? f("IN", o.I) : "", o.O.n ? f("OUT", o.O) : ""]; };
 const rptHasIO = n => { const o = rptIO(n); return o.I.n + o.O.n > 0; };
-const rptOrgCells = n => n.lv === 1 ? [n.org[0], "부문합", "부문합", "부문합"] : n.lv === 2 ? [n.org[0], n.org[1], "팀계", "팀계"] : n.lv === 3 ? [n.org[0], n.org[1], n.org[2], "채널합"] : [n.org[0], n.org[1], n.org[2], n.cat];
+const rptOrgCells = n => rptR(n).vw === "prd" ? (n.lv === 1 ? ["전사", "전사합", "", ""] : n.lv === 2 ? ["전사", n.cat, "대분류합", ""] : rptR(n).un === "sm" ? ["전사", n.big, n.cat, ""] : ["전사", n.cat, "", ""]) : n.lv === 1 ? [n.org[0], "부문합", "부문합", "부문합"] : n.lv === 2 ? [n.org[0], n.org[1], "팀계", "팀계"] : n.lv === 3 ? [n.org[0], n.org[1], n.org[2], "채널합"] : [n.org[0], n.org[1], n.org[2], n.cat];
 const rptDgTxt = n => RPT_LB[n.dg] + (n.warn ? " (검증필요)" : "");
 const rptMemo = k => RPT.memo[k] || { t: "", ok: false };
 function rptPass(n, ignoreF) {
@@ -2265,9 +2292,10 @@ function rptPass(n, ignoreF) {
   { const S = RPT.sel, I = rptData().I;   // 목록 조회: 부문·팀·채널 = 그 범위 + 상위 합계 줄(맥락), 대분류·소분류 = 채널×대분류 줄만
     const oi = [I.b, I.t, I.c];
     for (let k = 0; k < 3; k++) if (S[k] && (n.lv > k ? n.org[k] !== S[k] : !n.L.some(L => L.d[oi[k]] === S[k]))) return false;
-    if ((S[3] || S[4]) && n.lv !== 4) return false;
-    if (S[3] && n.cat !== S[3]) return false;
-    if (S[4] && !n.L.some(L => L.d[I.sm] === S[4])) return false; }
+    if ((S[3] || S[4] || S[5]) && n.lv !== 4) return false;
+    if (S[3] && !n.L.some(L => L.d[I.big] === S[3])) return false;
+    if (S[4] && !n.L.some(L => L.d[I.sm] === S[4])) return false;
+    if (S[5] && !n.L.some(L => L.d[I.se] === S[5])) return false; }
   if (RPT.unchk && rptMemo(n.key).ok) return false;
   if (ignoreF) return true;
   const f = RPT.f;
@@ -2286,7 +2314,10 @@ function renderRpt() {
   { const rb = $("#rsBtns"); if (rb) rb.style.display = RPT.mode === "b" ? "inline-flex" : "none"; }
   $("#rptH").innerHTML = RPT.mode === "b" ? "📋 보고서 (부문) · Division × Category <small>26년 연간 vs 27년 연간 (누계) · 부문합 → 부문×대분류 · 백만원 · 기여도·자동 줄은 부문 기준</small>" : RPT.mode === "t" ?"📝 보고서 (팀) · Team × Category <small>26년 연간 vs 27년 연간 (누계) · 부문합 → 팀계 → 팀×대분류 · 백만원 · 기여도·자동 줄은 팀 기준</small>" : "📝 보고서 (채널) · Account × Category <small>26년 연간 vs 27년 연간 (누계) · 부문합 → 팀계 → 채널합 → 채널×대분류 · 백만원</small>";
   const R = rptData();
-  if (!R) { out.innerHTML = '<div class="empty">1단계에서 자료를 붙여넣어 주세요</div>'; $("#rptChips").innerHTML = ""; $("#rptProg").innerHTML = ""; return; }
+  if (!R) { out.innerHTML = '<div class="empty">1단계에서 자료를 붙여넣어 주세요</div>'; $("#rptChips").innerHTML = ""; $("#rptProg").innerHTML = ""; $("#rptVw").innerHTML = ""; return; }
+  { const un = R.X.dims[R.ci] || "대분류", on = R.md === "b" ? "부문" : R.md === "t" ? "팀" : "채널";
+    if (R.vw === "prd") $("#rptH").innerHTML = `${R.md === "b" ? "📋" : "📝"} 보고서 (${on}) · 제품 기준(전사) × ${esc(on)} <small>26년 연간 vs 27년 연간 (누계) · 전사합 → ${R.un === "sm" ? "대분류합 → 소분류" : "대분류"} 줄 · Impact 내용·자동 줄·기여도 = ${esc(R.kn)}별 (합 = 그 제품 Δ) · 백만원</small>`;
+    else if (R.un === "sm") $("#rptH").innerHTML = $("#rptH").innerHTML.split("×대분류").join("×" + esc(un)).replace("× Category", "× Sub-category").replace("<small>", `<small>Impact 내용·자동 줄 = ${esc(R.kn)} · `); }
   rptSelBox();
   const base = R.rows.filter(n => rptPass(n, true)), cnt = k => base.filter(n => rptFk(n, k)).length;
   $("#rptChips").innerHTML = [["all", "전체"], ["D", "진단 ①②③"], ["1", "①"], ["2", "②"], ["3", "③"], ["G", "추진방향"], ["W", "검증필요"], ["E", "기타"], ["NX", "신규·종료·매출없음"], ["IO", "🔄 SKU IN·OUT 있음"]].map(([k, n]) => `<button class="${RPT.f === k ? "on" : "sec"}" data-rptf="${k}">${n} ${cnt(k)}</button>`).join("");
@@ -2295,23 +2326,33 @@ function renderRpt() {
   const rate = (a, b, d) => `${p1(a)}→${p1(b)}<span class="sub${d != null && d > 5e-5 ? " neg" : ""}">${fPP(d)}</span>`;
   const mcell = (m, ci, vi) => `<td class="n">${fN(m.a.S)}→${fN(m.b.S)}<span class="sub${m.dS < -0.05 ? " neg" : ""}">${m.st === "N" ? "신규" : m.st === "X" ? "종료" : g1(m.gS)} (${fD1(m.dS)})</span></td><td class="n">${rate(m.c0, m.c1, m.dc)}${ci == null ? "" : `<span class="sub${ci > 5e-5 ? " neg" : ""}" title="기여도 = 채널 Δ비용율 중 이 항목 몫 (비중 반영, 대분류 합 = 채널 Δ)">기여도 ${fPP(ci)}</span>`}</td><td class="n">${rate(m.v0, m.v1, m.dv)}${vi == null ? "" : `<span class="sub${vi > 5e-5 ? " neg" : ""}" title="기여도 = 채널 Δ원가율 중 이 항목 몫 (비중 반영, 대분류 합 = 채널 Δ)">기여도 ${fPP(vi)}</span>`}</td><td class="n">${fN(m.a.M)}→${fN(m.b.M)}<span class="sub${m.dM < -0.05 ? " neg" : ""}">${fD1(m.dM)}</span></td><td class="n">${p1(m.m0)}→${p1(m.m1)}<span class="sub${m.dm != null && m.dm < -5e-5 ? " neg" : ""}">${fPP(m.dm)}</span></td>
     <td class="n">${m.st ? "-" : `${fD1(m.eS)} / ${fD1(m.eC)} / ${fD1(m.eV)}`}</td>`;
-  const H = [];
+  $("#rptVw").innerHTML = `<span class="muted">보는 기준</span>${[["org", "조직 기준"], ["prd", "제품 기준(전사)"]].map(([k, t]) => `<button class="${R.vw === k ? "on" : "sec"}" data-rvw="${k}">${t}</button>`).join("")}<span style="width:10px"></span><span class="muted">단위</span>${[["big", "대분류"], ["sm", "소분류"]].map(([k, t]) => `<button class="${R.un === k ? "on" : "sec"}" data-run="${k}"${k === "sm" && R.I.sm < 0 ? " disabled" : ""}>${t}</button>`).join("")}`;
+  const H = [], chain = rptChain(R), autoO = chain.some(c => c[1]);
   for (const n of rows) {
-    const smS = RPT.sel[4], oc = rptOrgCells(n), mm = rptMemo(n.key), im = rptImp(n), isO = !!smS || RPT.open.has(n.key);
+    const oc = rptOrgCells(n), mm = rptMemo(n.key), im = rptImp(n), isO = autoO || RPT.open.has(n.key), kb = rptBase(n);
     H.push(`<tr class="lv${n.lv}" data-rk="${esc(n.key)}"><td><span class="dg d${n.dg}">${esc(rptDgTxt(n))}</span></td>${oc.map((v, i) => `<td>${n.lv === 4 && i === 3 ? `<span class="tg">${isO ? "▾" : "▸"}</span> ` : ""}${esc(v)}</td>`).join("")}${n.lv === 4 ? mcell(n.m, rptCK(n.m, n.parent.m, "C"), rptCK(n.m, n.parent.m, "V")) : mcell(n.m)}
       <td class="tl">${rptLines(n).filter(Boolean).map(esc).join("<br>")}</td><td class="tl">${(sc => [sc.S && "매출 " + sc.S, sc.C && "비용율 " + sc.C, sc.V && "원가율 " + sc.V, im.t[4]].filter(Boolean).map(esc).join("<br>"))(rptSmCh(n))}</td><td class="tl">${rptIOTxt(n).filter(Boolean).map(esc).join("<br>")}</td>
       <td class="memo">${(a => a.length ? `<div class="auto" title="자동: 증감 큰 소분류부터, 합이 줄 증감 ±10% 안에 들 때까지 (최대 3개) · 비용 = 기여도 %p">${a.map(esc).join("<br>")}</div>` : "")(rptAuto(n))}<textarea data-mk="${esc(n.key)}" placeholder="사유·전략 작성 (엑셀에 빨간 글자)">${esc(mm.t)}</textarea></td><td style="text-align:center"><input type="checkbox" data-ck="${esc(n.key)}"${mm.ok ? " checked" : ""}></td></tr>`);
     if (n.lv === 4 && isO) {
-      const kids = rptKids(n.L, R.I.sm >= 0 ? R.I.sm : R.I.sku, R.X).filter(s => !smS || s.k === smS).sort((x, y) => n.m.dM >= 0 ? y.m.dM - x.m.dM : x.m.dM - y.m.dM);
-      for (const s of kids) {
-        const sk = n.key + "\u0002" + s.k, so = (!!smS || RPT.open.has(sk)) && R.I.sm >= 0;
-        H.push(`<tr class="dd" data-rk="${esc(sk)}" style="cursor:${R.I.sm >= 0 ? "pointer" : "default"}"><td></td><td colspan="3"></td><td>${R.I.sm >= 0 ? `<span class="tg">${so ? "▾" : "▸"}</span> ` : ""}└ ${esc(s.k)}</td>${mcell(s.m, rptCK(s.m, n.parent.m, "C"), rptCK(s.m, n.parent.m, "V"))}<td class="tl">${rptLines({ m: s.m }).filter(Boolean).map(esc).join("<br>")}</td><td colspan="4"></td></tr>`);
-        if (so) for (const q of rptKids(s.L, R.I.sku, R.X).sort((x, y) => n.m.dM >= 0 ? y.m.dM - x.m.dM : x.m.dM - y.m.dM))
-          H.push(`<tr class="dd2"><td></td><td colspan="3"></td><td style="padding-left:30px">· ${q.m.st === "N" ? "[신규] " : q.m.st === "X" ? "[종료] " : ""}${esc(q.k)}</td>${mcell(q.m, rptCK(q.m, n.parent.m, "C"), rptCK(q.m, n.parent.m, "V"))}<td class="tl">${rptLines({ m: q.m }).filter(Boolean).map(esc).join("<br>")}</td><td colspan="4"></td></tr>`);
-      }
+      // 드릴: 조직 기준 = 소분류 → 세분류 → SKU (소분류 단위면 세분류 → SKU) / 제품 기준 = 채널(팀·부문) → SKU · 목록 조회로 고른 값은 자동 펼침
+      const ord = (x, y) => n.m.dM >= 0 ? y.m.dM - x.m.dM : x.m.dM - y.m.dM;
+      const sku = (Ls, pad) => { for (const q of rptKids(Ls, R.I.sku, R.X).sort(ord))
+        H.push(`<tr class="dd2"><td></td><td colspan="3"></td><td style="padding-left:${pad}px">· ${q.m.st === "N" ? "[신규] " : q.m.st === "X" ? "[종료] " : ""}${esc(q.k)}</td>${mcell(q.m, rptCK(q.m, kb, "C"), rptCK(q.m, kb, "V"))}<td class="tl">${rptLines({ m: q.m }).filter(Boolean).map(esc).join("<br>")}</td><td colspan="4"></td></tr>`); };
+      const walk = (Ls, d, pk) => {
+        if (d >= chain.length) return sku(Ls, 14 + 16 * d);
+        const [ix, selV, mk] = chain[d];
+        const deep = chain.slice(d + 1).filter(c => c[1]);   // 아래 단계에서 고른 값이 있으면 그걸 가진 줄만
+        for (const s of rptKids(Ls, ix, R.X).filter(s => (!selV || s.k === selV) && deep.every(c => s.L.some(L => L.d[c[0]] === c[1]))).sort(ord)) {
+          const sk = pk + "\u0002" + s.k, so = !!selV || RPT.open.has(sk) || (d + 1 < chain.length && !!chain[d + 1][1]);
+          H.push(`<tr class="dd${d ? " dd3" : ""}" data-rk="${esc(sk)}" style="cursor:pointer"><td></td><td colspan="3"></td><td style="padding-left:${6 + 16 * d}px"><span class="tg">${so ? "▾" : "▸"}</span> ${mk}${esc(s.k)}</td>${mcell(s.m, rptCK(s.m, kb, "C"), rptCK(s.m, kb, "V"))}<td class="tl">${rptLines({ m: s.m }).filter(Boolean).map(esc).join("<br>")}</td><td colspan="4"></td></tr>`);
+          if (so) walk(s.L, d + 1, sk);
+        }
+      };
+      walk(n.L, 0, n.key);
     }
   }
-  out.innerHTML = rows.length ? `<table class="rpt"><thead><tr><th>진단</th><th>${esc(R.X.dims[R.I.b] || "부문")}</th><th>${esc(R.X.dims[R.I.t] || "팀")}</th><th>${esc(R.X.dims[R.I.c] || "채널")}</th><th>${esc(R.X.dims[R.I.big] || "대분류")}</th><th>총매출 ${esc(yl(R.y0))}→${esc(yl(R.y1))}</th><th>비용율</th><th>원가율</th><th>공헌이익</th><th>CM율</th><th title="매출효과 / 비용효과 / 원가효과 (합 = ΔCM)">Impact 매출/비용/원가</th><th title="매출·DC율·장려금율·판관비율·원가율 26→27 증감 (자동)">비용세부항목</th><th title="소분류별 · 매출 = 증감 금액, 비용율·원가율 = 기여도 %p (대분류 줄: 채널 기준 → 소분류 합 = 그 대분류 기여도 / 합계 줄: 자기 줄 기준) · ↑↓ 각 2개 + CM 기여 TOP3">Impact 내용 (소분류)</th><th title="채널 안 SKU 기준 · IN = 26년 매출 없음, OUT = 27년 매출 없음 · 괄호 = 매출 영향 큰 대표 SKU 2개">SKU IN·OUT (매출·CM 증감)</th><th title="직접 작성 · 자동 저장">증감분석 (작성)</th><th>✅</th></tr></thead><tbody>${H.join("")}</tbody></table>` : '<div class="empty">조건에 맞는 줄이 없어요</div>';
+  const hd = rptHead(R);
+  out.innerHTML = rows.length ? `<table class="rpt"><thead><tr><th>진단</th>${hd.map(h => `<th>${esc(h)}</th>`).join("")}<th>총매출 ${esc(yl(R.y0))}→${esc(yl(R.y1))}</th><th>비용율</th><th>원가율</th><th>공헌이익</th><th>CM율</th><th title="매출효과 / 비용효과 / 원가효과 (합 = ΔCM)">Impact 매출/비용/원가</th><th title="매출·DC율·장려금율·판관비율·원가율 26→27 증감 (자동)">비용세부항목</th><th title="${esc(R.kn)}별 · 매출 = 증감 금액, 비용율·원가율 = 기여도 %p (${R.vw === "prd" ? `제품 줄 기준 → ${esc(R.kn)} 합 = 그 제품 Δ율` : `제품 줄: 채널 기준 → ${esc(R.kn)} 합 = 그 줄 기여도 / 합계 줄: 자기 줄 기준`}) · ↑↓ 각 2개 + CM 기여 TOP3">Impact 내용 (${esc(R.kn)})</th><th title="채널 안 SKU 기준 · IN = 26년 매출 없음, OUT = 27년 매출 없음 · 괄호 = 매출 영향 큰 대표 SKU 2개">SKU IN·OUT (매출·CM 증감)</th><th title="직접 작성 · 자동 저장">증감분석 (작성)</th><th>✅</th></tr></thead><tbody>${H.join("")}</tbody></table>` : '<div class="empty">조건에 맞는 줄이 없어요</div>';
 }
 let rptSaveT = null;
 const rptSave = () => { clearTimeout(rptSaveT); rptSaveT = setTimeout(() => idb.set("rptMemo", RPT.memo), 400); };
@@ -2366,9 +2407,9 @@ function rptXlsx(onlyShown) {
   const list = onlyShown ? R.rows.filter(n => rptPass(n)) : R.rows;
   const y0 = yl(R.y0), y1 = yl(R.y1), base = ($("#rptBase") && $("#rptBase").value.trim()) || `${y0} vs ${y1}`;
   // 열 순서 (임원 보고용): 조직·지표 → 숫자(26·27·증감·증감율·기여도) → 진단 → 증감분석(작성) → 근거(Impact·내용·비용세부·IN/OUT) → 관리(확인·구분)
-  const head = ["부문", "팀", "채널", "대분류", "지표", y0, y1, "증감", "증감율", "기여도(%p)", "진단", "증감분석", "Impact", "Impact 내용", "비용세부항목", "SKU IN·OUT", "확인", "구분"], nC = head.length;
+  const head = [...rptHead(R), "지표", y0, y1, "증감", "증감율", "기여도(%p)", "진단", "증감분석", "Impact", "Impact 내용", "비용세부항목", "SKU IN·OUT", "확인", "구분"], nC = head.length;
   const X = [], hr = 3; let r = hr;
-  X.push(`<row r="1" ht="24" customHeight="1">${xCell(1, 0, `□ ${y0} 대비 ${y1} ${R.md === "b" ? "Division" : R.md === "t" ? "Team" : "Account"} x Category 분석`, sty({ b: 1, sz: 14, c: "1F3864" }))}</row>`);
+  X.push(`<row r="1" ht="24" customHeight="1">${xCell(1, 0, R.vw === "prd" ? `□ ${y0} 대비 ${y1} ${R.un === "sm" ? "Sub-category" : "Category"} x ${R.md === "b" ? "Division" : R.md === "t" ? "Team" : "Account"} 분석 (전사 제품 기준)` : `□ ${y0} 대비 ${y1} ${R.md === "b" ? "Division" : R.md === "t" ? "Team" : "Account"} x ${R.un === "sm" ? "Sub-category" : "Category"} 분석`, sty({ b: 1, sz: 14, c: "1F3864" }))}</row>`);
   X.push(`<row r="2" ht="18" customHeight="1">${xCell(2, 0, `(기준 : ${base} / 단위 : 백만,%)`, sty({ c: "5B6577" }))}</row>`);
   X.push(`<row r="${hr}" ht="30" customHeight="1">${head.map((h, i) => xCell(hr, i, h, sty({ b: 1, c: "FFFFFF", bg: "1F3864", h: "center", w: 1 }))).join("")}</row>`);
   const BDL = ["", "T", "t", "t", "h"];
@@ -2386,7 +2427,7 @@ function rptXlsx(onlyShown) {
       const gr = isR ? "" : m.st === "N" ? "신규" : m.st === "X" ? "종료" : Math.abs(m.a[k]) > 1e-9 ? (m.b[k] - m.a[k]) / Math.abs(m.a[k]) : "-";
       const sgn = (v, th) => typeof v !== "number" || Math.abs(v) < (th || 0.05) ? "" : v < 0 ? "C00000" : "2E7D32";
       const cells = [
-        ...oc.map((v, i) => tc(v, { col: i, rep: 1, c: /^(부문합|팀계|채널합)$/.test(v) ? "8497B0" : "" })),
+        ...oc.map((v, i) => tc(v, { col: i, rep: 1, c: /^(부문합|팀계|채널합|전사합|대분류합)$/.test(v) ? "8497B0" : "" })),
         xCell(r, 4, nm, sty({ b, bg, h: "center" })),
         xCell(r, 5, a == null ? "" : a, sty({ b, bg, nf: isR ? "p" : "n" })),
         xCell(r, 6, bb == null ? "" : bb, sty({ b, bg, nf: isR ? "p" : "n" })),
@@ -2404,37 +2445,39 @@ function rptXlsx(onlyShown) {
       X.push(`<row r="${r}">${cells.join("")}</row>`); });
   }
   const sh1 = xSheet(X, nC, r, hr, [10, 10, 12, 14, 9, 10, 10, 9, 8, 9, 19, 40, 9, 95, 40, 52, 5, 7], false, 8);
-  // 시트2: 소분류·SKU 상세 (대분류 줄 기준, 평평한 표)
-  const sp = rptSp(), dp = rptDp(), I = R.I;
-  const h2 = ["부문", "팀", "채널", "대분류", "소분류", "SKU", "단계", "SKU 구분", "진단(대분류)", `매출 ${y0}`, `매출 ${y1}`, "매출 증감", "증감율", `비용율 ${y0}`, `비용율 ${y1}`, "비용율 증감", "비용율 기여도(채널)",
-    ...(sp ? ["DC율 증감", "장려금율 증감", "판관비율 증감"] : dp ? ["차감율 증감", "판관비율 증감"] : []), `원가율 ${y0}`, `원가율 ${y1}`, "원가율 증감", "원가율 기여도(채널)", `CM ${y0}`, `CM ${y1}`, "CM 증감", `CM율 ${y0}`, `CM율 ${y1}`, "CM율 증감", "매출효과", "비용효과", "원가효과"];
+  // 시트2: 제품 줄 아래 상세 (조직 기준 = 소분류·세분류·SKU / 제품 기준 = 채널(팀·부문)·SKU), 평평한 표 — 열 값은 그 묶음 안 값이 하나면 표시
+  const sp = rptSp(), dp = rptDp(), I = R.I, kbl = R.vw === "prd" ? "제품" : R.md === "b" ? "부문" : R.md === "t" ? "팀" : "채널";
+  const h2 = ["부문", "팀", "채널", "대분류", "소분류", "세분류", "SKU", "단계", "SKU 구분", `진단(${R.X.dims[R.ci] || "대분류"})`, `매출 ${y0}`, `매출 ${y1}`, "매출 증감", "증감율", `비용율 ${y0}`, `비용율 ${y1}`, "비용율 증감", `비용율 기여도(${kbl})`,
+    ...(sp ? ["DC율 증감", "장려금율 증감", "판관비율 증감"] : dp ? ["차감율 증감", "판관비율 증감"] : []), `원가율 ${y0}`, `원가율 ${y1}`, "원가율 증감", `원가율 기여도(${kbl})`, `CM ${y0}`, `CM ${y1}`, "CM 증감", `CM율 ${y0}`, `CM율 ${y1}`, "CM율 증감", "매출효과", "비용효과", "원가효과"];
   const X2 = []; let r2 = 1;
   X2.push(`<row r="1" ht="30" customHeight="1">${h2.map((h, i) => xCell(1, i, h, sty({ b: 1, c: "FFFFFF", bg: "1F3864", h: "center", w: 1 }))).join("")}</row>`);
   const pp = v => v == null || !isFinite(v) ? null : v * 100, r1v = v => v == null || !isFinite(v) ? null : v;   // 엑셀엔 원값 그대로 (표시만 소수 1자리) → 합계가 정확히 맞음
-  const line2 = (n, sm, sku, step, m, bg) => { r2++; const st = (nf, v) => sty({ bg, nf, bd: step === "소분류 합" ? "h" : undefined, c: nf === "dn" || nf === "pp" || nf === "dp" ? (v == null || Math.abs(v) < (nf === "dp" ? 0.0005 : 0.05) ? "" : v < 0 ? "C00000" : "2E7D32") : "" });
+  const one = (Ls, i) => { if (i < 0 || !Ls.length) return ""; const v = Ls[0].d[i]; return Ls.every(L => L.d[i] === v) ? v : ""; };
+  const line2 = (n, Ls, step, m, bg, top) => { r2++; const kb = rptBase(n), st = (nf, v) => sty({ bg, nf, bd: top ? "h" : undefined, c: nf === "dn" || nf === "pp" || nf === "dp" ? (v == null || Math.abs(v) < (nf === "dp" ? 0.0005 : 0.05) ? "" : v < 0 ? "C00000" : "2E7D32") : "" });
     const gr = m.st === "N" ? "신규" : m.st === "X" ? "종료" : m.gS;
-    const vals = [[n.org[0], "t"], [n.org[1], "t"], [n.org[2], "t"], [n.cat, "t"], [sm, "t"], [sku, "t"], [step, "t"], [step === "SKU" ? (m.st === "N" ? "IN" : m.st === "X" ? "OUT" : "유지") : "", "t"], [rptDgTxt(n), "t"], [r1v(m.a.S), "n"], [r1v(m.b.S), "n"], [r1v(m.dS), "dn"], [gr, "dp"],
-      [m.c0, "p"], [m.c1, "p"], [pp(m.dc), "pp"], [pp(rptCK(m, n.parent.m, "C")), "pp"], ...(sp ? [[pp(m.dq), "pp"], [pp(m.dj), "pp"], [pp(m.dp), "pp"]] : dp ? [[pp(m.dd), "pp"], [pp(m.dp), "pp"]] : []),
-      [m.v0, "p"], [m.v1, "p"], [pp(m.dv), "pp"], [pp(rptCK(m, n.parent.m, "V")), "pp"], [r1v(m.a.M), "n"], [r1v(m.b.M), "n"], [r1v(m.dM), "dn"], [m.m0, "p"], [m.m1, "p"], [pp(m.dm), "pp"], [m.st ? null : r1v(m.eS), "dn"], [m.st ? null : r1v(m.eC), "dn"], [m.st ? null : r1v(m.eV), "dn"]];
-    X2.push(`<row r="${r2}">${vals.map(([v, nf], i) => xCell(r2, i, v, nf === "t" ? sty({ bg, h: "left", b: step === "소분류 합" ? 1 : 0, bd: step === "소분류 합" ? "h" : undefined }) : st(nf, typeof v === "number" ? v : null))).join("")}</row>`); };
-  for (const n of list.filter(n => n.lv === 4)) {
-    const smI = I.sm >= 0 ? I.sm : -1;
-    for (const s of rptKids(n.L, smI, R.X).sort((x, y) => String(x.k).localeCompare(String(y.k), "ko", { numeric: true }))) {
-      if (smI >= 0) line2(n, s.k, "", "소분류 합", s.m, "F4F6FA");
-      for (const q of rptKids(s.L, I.sku, R.X).sort((x, y) => String(x.k).localeCompare(String(y.k), "ko", { numeric: true }))) line2(n, smI >= 0 ? s.k : "", q.k, "SKU", q.m, "");
-    }
-  }
-  const sh2 = xSheet(X2, h2.length, Math.max(r2, 1), 1, h2.map((h, i) => i < 4 ? 12 : i === 4 ? 16 : i === 5 ? 28 : i === 6 ? 9 : i === 7 ? 9 : i === 8 ? 18 : i === 16 ? 12 : 10), true);
-  return { blob: xBook([{ name: "보고서", ...sh1 }, { name: "소분류·SKU 상세", ...sh2 }], S.xml()), n: list.length, n2: r2 - 1, sheet1: sh1.xml };
+    const vals = [[one(Ls, I.b), "t"], [one(Ls, I.t), "t"], [one(Ls, I.c), "t"], [one(Ls, I.big), "t"], [one(Ls, I.sm), "t"], [one(Ls, I.se), "t"], [step === "SKU" ? one(Ls, I.sku) : "", "t"], [step, "t"], [step === "SKU" ? (m.st === "N" ? "IN" : m.st === "X" ? "OUT" : "유지") : "", "t"], [rptDgTxt(n), "t"], [r1v(m.a.S), "n"], [r1v(m.b.S), "n"], [r1v(m.dS), "dn"], [gr, "dp"],
+      [m.c0, "p"], [m.c1, "p"], [pp(m.dc), "pp"], [pp(rptCK(m, kb, "C")), "pp"], ...(sp ? [[pp(m.dq), "pp"], [pp(m.dj), "pp"], [pp(m.dp), "pp"]] : dp ? [[pp(m.dd), "pp"], [pp(m.dp), "pp"]] : []),
+      [m.v0, "p"], [m.v1, "p"], [pp(m.dv), "pp"], [pp(rptCK(m, kb, "V")), "pp"], [r1v(m.a.M), "n"], [r1v(m.b.M), "n"], [r1v(m.dM), "dn"], [m.m0, "p"], [m.m1, "p"], [pp(m.dm), "pp"], [m.st ? null : r1v(m.eS), "dn"], [m.st ? null : r1v(m.eC), "dn"], [m.st ? null : r1v(m.eV), "dn"]];
+    X2.push(`<row r="${r2}">${vals.map(([v, nf], i) => xCell(r2, i, v, nf === "t" ? sty({ bg, h: "left", b: top ? 1 : 0, bd: top ? "h" : undefined }) : st(nf, typeof v === "number" ? v : null))).join("")}</row>`); };
+  const byK = (x, y) => String(x.k).localeCompare(String(y.k), "ko", { numeric: true });
+  const ch2 = rptChain(R).map(c => c[0]), BG2 = ["F4F6FA", "FAFBFD"];
+  const walk2 = (n, Ls, d) => {
+    if (d >= ch2.length) { for (const q of rptKids(Ls, I.sku, R.X).sort(byK)) line2(n, q.L, "SKU", q.m, "", false); return; }
+    for (const s of rptKids(Ls, ch2[d], R.X).sort(byK)) { line2(n, s.L, (R.X.dims[ch2[d]] || "") + " 합", s.m, BG2[d] || "", d === 0); walk2(n, s.L, d + 1); }
+  };
+  for (const n of list.filter(n => n.lv === 4)) walk2(n, n.L, 0);
+  const sh2 = xSheet(X2, h2.length, Math.max(r2, 1), 1, h2.map((h, i) => i < 4 ? 12 : i === 4 || i === 5 ? 16 : i === 6 ? 28 : i === 7 ? 9 : i === 8 ? 9 : i === 9 ? 18 : i === 17 ? 12 : 10), true);
+  const nm2 = (R.vw === "prd" ? [R.X.dims[R.oi] || "조직"] : rptChain(R).map(c => R.X.dims[c[0]])).concat("SKU 상세").join("·").slice(0, 31);
+  return { blob: xBook([{ name: "보고서", ...sh1 }, { name: nm2, ...sh2 }], S.xml()), n: list.length, n2: r2 - 1, sheet1: sh1.xml };
 }
 
 /* ---------- 6 월별 흐름 분석: 26 vs 27 1~12월 (전체 달, 2단계 기간 무관) ---------- */
-const MF = { k: "S", sel: ["", "", "", "", "", ""], view: "one", ks: ["S", "C", "M", "Mr"] };   // view one = 단일(26 vs 27 선) / grid = 종합(지표별 칸, 월별 증감 막대)
+const MF = { k: "S", sel: ["", "", "", "", "", "", ""], view: "one", ks: ["S", "C", "M", "Mr"] };   // view one = 단일(26 vs 27 선) / grid = 종합(지표별 칸, 월별 증감 막대)
 function mfKeys() {   // [키, 이름, 율?] · DC·장려금 분리 자료면 DC율·장려금율, 아니면 차감율
   const sp = rptSp(), dp = rptDp();
   return [["S", "매출", 0], ...(sp ? [["Q", "DC율", 1], ["J", "장려금율", 1]] : dp ? [["D", "차감율", 1]] : []), ...(sp || dp ? [["P", "판관비율", 1]] : []), ["C", "비용율", 1], ["V", "원가율", 1], ["M", "공헌이익", 0], ["Mr", "공헌이익율", 1]];
 }
-function mfIdx(X) { const I = rptIdx(X); return [I.b, I.t, I.c, I.big, I.sm, I.sku]; }   // 부문·팀·채널·대분류·소분류·SKU
+function mfIdx(X) { const I = rptIdx(X); return [I.b, I.t, I.c, I.big, I.sm, I.se, I.sku]; }   // 부문·팀·채널·대분류·소분류·세분류·SKU (세분류 없으면 -1 → 건너뜀)
 function mfLeaves(X, upto) { const ix = mfIdx(X); return X.leaves.filter(L => ix.every((i, k) => k >= upto || !MF.sel[k] || i < 0 || L.d[i] === MF.sel[k])); }
 /* 연도 y의 1~12월 값 (자료 없는 달 = null) + 연간(있는 달 합 기준) */
 function mfSeries(Ls, X, y, key) {
@@ -2458,17 +2501,17 @@ function renderMf() {
   const X = DC0, W = $("#mfWrap"); if (!W) return;
   if (!X) { W.innerHTML = '<div class="empty">1단계에서 자료를 붙여넣어 주세요</div>'; ["#mfSel", "#mfChips", "#mfLg", "#mfTbl"].forEach(s => $(s).innerHTML = ""); return; }
   if (!isMonthly(X)) { W.innerHTML = '<div class="empty">월별(1~12월) 자료일 때만 볼 수 있어요</div>'; ["#mfSel", "#mfChips", "#mfLg", "#mfTbl"].forEach(s => $(s).innerHTML = ""); return; }
-  const ix = mfIdx(X), nm = ["부문", "팀", "채널", "대분류", "소분류", "SKU"];
+  const ix = mfIdx(X), nm = ["부문", "팀", "채널", "대분류", "소분류", "세분류", "SKU"];
   $("#mfSel").innerHTML = ix.map((i, k) => { if (i < 0) return ""; const opts = [...new Set(mfLeaves(X, k).map(L => L.d[i]))].sort((a, b) => String(a).localeCompare(String(b), "ko", { numeric: true }));
     if (MF.sel[k] && !opts.includes(MF.sel[k])) MF.sel[k] = "";
-    return `<label class="muted">${esc(X.dims[i] || nm[k])} <select data-mfs="${k}"${k === 5 ? ' style="max-width:260px"' : ""}><option value="">전체</option>${opts.map(o => `<option value="${esc(o)}"${o === MF.sel[k] ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`; }).join("");
+    return `<label class="muted">${esc(X.dims[i] || nm[k])} <select data-mfs="${k}"${k === 6 ? ' style="max-width:260px"' : ""}><option value="">전체</option>${opts.map(o => `<option value="${esc(o)}"${o === MF.sel[k] ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`; }).join("");
   const K = mfKeys(); if (!K.some(x => x[0] === MF.k)) MF.k = "S";
   const [key, kn, isR] = K.find(x => x[0] === MF.k);
   const vt = `<button class="${MF.view === "one" ? "on" : "sec"}" data-mfv="one">단일</button><button class="${MF.view === "grid" ? "on" : "sec"}" data-mfv="grid">종합</button><span style="width:14px"></span>`;
   if (MF.view === "grid") { MF.ks = MF.ks.filter(k => K.some(x => x[0] === k)); if (!MF.ks.length) MF.ks = ["S"]; }
   $("#mfChips").innerHTML = vt + K.map(([k, n]) => `<button class="${(MF.view === "grid" ? MF.ks.includes(k) : k === MF.k) ? "on" : "sec"}" data-mfk="${k}">${n}</button>`).join("");
-  if (MF.view === "grid") { W._mf = null; return renderMfMix(X, K, mfLeaves(X, 6)); }
-  const Ls = mfLeaves(X, 6), A = mfSeries(Ls, X, X.y0, key), B = mfSeries(Ls, X, X.y1, key);
+  if (MF.view === "grid") { W._mf = null; return renderMfMix(X, K, mfLeaves(X, 7)); }
+  const Ls = mfLeaves(X, 7), A = mfSeries(Ls, X, X.y0, key), B = mfSeries(Ls, X, X.y1, key);
   const C0 = "#94a3b8", C1 = "#0369a1", la = yl(X.y0), lb = yl(X.y1);
   $("#mfLg").innerHTML = `<span><i style="border-color:${C0};border-top-style:dashed"></i>${esc(la)}</span><span><i style="border-color:${C1}"></i>${esc(lb)}</span><span class="muted">${esc(kn)}${isR ? "" : " (백만원)"}</span>`;
   const fv = v => v == null ? "-" : isR ? (v * 100).toFixed(1) + "%" : fN(v), fd = (a, b) => a == null || b == null ? "-" : isR ? fPP(b - a) : fD(b - a);
@@ -2506,7 +2549,7 @@ function renderMf() {
     ${row(la, A.ms.map(fv), fv(A.tot))}${row(lb, B.ms.map(fv), fv(B.tot))}${row("증감", A.ms.map((a, i) => dCell(a, B.ms[i])), dCell(A.tot, B.tot), "tot")}
   </tbody></table><div class="muted" style="font-size:11px;margin-top:4px">연간 = 자료 있는 달 합계 기준 (${esc(la)} ${A.n}개월 · ${esc(lb)} ${B.n}개월)${isR ? " · 율은 월 합계 금액 ÷ 월 합계 매출" : ""} · 빨간 글자 = 불리한 방향 (비용·원가율은 ↑, 매출·공헌이익은 ↓)</div>`;
 }
-document.addEventListener("change", e => { const s = e.target.closest && e.target.closest("[data-mfs]"); if (!s) return; const k = +s.dataset.mfs; MF.sel[k] = s.value; for (let j = k + 1; j < 6; j++) MF.sel[j] = ""; renderMf(); });
+document.addEventListener("change", e => { const s = e.target.closest && e.target.closest("[data-mfs]"); if (!s) return; const k = +s.dataset.mfs; MF.sel[k] = s.value; for (let j = k + 1; j < 7; j++) MF.sel[j] = ""; renderMf(); });
 /* 종합 (사용자 확정 2026-11-25): 그래프 한 장, 0선 위 + / 아래 −, 금액(매출·공헌이익) = 증감율 % 막대, 율 지표 = 증감 %p 꺾은선 → 한 축(%) */
 const MF_COL = { S: "#2563eb", M: "#0d9488", Q: "#db2777", J: "#a16207", D: "#db2777", P: "#65a30d", C: "#ea580c", V: "#475569", Mr: "#7c3aed" };
 function renderMfMix(X, K, Ls) {   // 종합 (사용자 확정): 1~12월 실제 값, 금액 = 막대(왼쪽 축 백만원), 율 = 꺾은선(오른쪽 축 %), 26 연하게·27 진하게, 0선 아래 = 마이너스
@@ -3014,7 +3057,7 @@ function brPrd(C) {
    비용율 기여도 = rptCK(단위, 범위 안 그 품목 전체 기준) · 막대 합 = 그 품목 증감 */
 function brItem(C) {
   const X = C.X, I = rptIdx(X), ko = (a, b) => String(a).localeCompare(String(b), "ko", { numeric: true });
-  const lvs = [["big", I.big, "대분류"], ["sm", I.sm, "소분류"]].filter(x => x[1] >= 0), uns = [["b", I.b, "부문"], ["t", I.t, "팀"]].filter(x => x[1] >= 0);
+  const lvs = [["big", I.big, "대분류"], ["sm", I.sm, "소분류"], ["se", I.se, "세분류"]].filter(x => x[1] >= 0), uns = [["b", I.b, "부문"], ["t", I.t, "팀"]].filter(x => x[1] >= 0);
   const T0 = "품목별 브릿지";
   if (!lvs.length || !uns.length) return apCard(T0, "", '<div class="empty">대분류·소분류 열과 부문·팀 열이 있어야 해요</div>');
   if (!lvs.some(x => x[0] === AP.il)) AP.il = lvs[0][0];
@@ -3351,8 +3394,9 @@ $("#insOut").addEventListener("click", e => {
 /* 7 보고서 이벤트 */
 idb.get("rptMemo").then(o => { RPT.memo = o || {}; if (document.body.dataset.stage == 7 || document.body.dataset.stage == 8 || document.body.dataset.stage == 10) renderRpt(); if (document.body.dataset.stage == 9) renderMf(); });
 $("#rsOut").addEventListener("input", e => { const t = e.target.closest("textarea[data-mk]"); if (!t) return; const k = t.dataset.mk; RPT.memo[k] = Object.assign(rptMemo(k), { t: t.value }); rptSave(); });
-$("#rsXl").onclick = () => { if (!DC0) { toast("자료가 없어요"); return; } const x = rsXlsx(); dlBlob(x.blob, `부문팀_요약보고서_${new Date().toISOString().slice(0, 10)}.xlsx`); toast(`${x.n}개 묶음 다운로드`); };
 $("#rbXl").onclick = () => { if (!DC0) { toast("자료가 없어요"); return; } const x = rbXlsx(); dlBlob(x.blob, `운영방향_보고서_${new Date().toISOString().slice(0, 10)}.xlsx`); toast(`${x.nS}개 시트 · ${x.nB}개 블록 다운로드`); };
+$("#rptVw").onclick = e => { const b = e.target.closest("button[data-rvw],button[data-run]"); if (!b) return; if (b.dataset.rvw) RPT.view = b.dataset.rvw; else RPT.unit = b.dataset.run; RPT.open = new Set(); try { localStorage.setItem("cc2_rptVw", RPT.view + "|" + RPT.unit); } catch (x) {} renderRpt(); };
+try { const v = (localStorage.getItem("cc2_rptVw") || "").split("|"); if (v[0] === "prd") RPT.view = "prd"; if (v[1] === "sm") RPT.unit = "sm"; } catch (x) {}
 $("#rptChips").onclick = e => { const b = e.target.closest("button[data-rptf]"); if (!b) return; RPT.f = b.dataset.rptf; renderRpt(); };
 $("#rptLv").onchange = e => { RPT.lv = e.target.value; renderRpt(); };
 $("#rptSel").onchange = e => { const s = e.target.closest("select[data-rsel]"); if (!s) return; const k = +s.dataset.rsel; RPT.sel[k] = s.value; renderRpt(); };   // 아래 선택은 새 범위에 없을 때만 자동 해제
@@ -3364,7 +3408,7 @@ $("#rptOut").addEventListener("change", e => { const c = e.target.closest("input
 $("#rptOut").addEventListener("click", e => {
   if (e.target.closest("textarea,input")) return;
   const tr = e.target.closest("tr.lv4[data-rk],tr.dd[data-rk]"); if (!tr) return;
-  const k = tr.dataset.rk; if (tr.classList.contains("dd") && rptData().I.sm < 0) return;
+  const k = tr.dataset.rk;
   RPT.open.has(k) ? RPT.open.delete(k) : RPT.open.add(k); const y = $("#rptOut").scrollTop; renderRpt(); $("#rptOut").scrollTop = y;
 });
 $("#rptXl").onclick = () => { if (!DC0) { toast("자료가 없어요"); return; } const x = rptXlsx(false); dlBlob(x.blob, `${RPT.mode === "b" ? "DivisionxCategory" : RPT.mode === "t" ? "TeamxCategory" : "AccountxCategory"}_보고서_${new Date().toISOString().slice(0, 10)}.xlsx`); toast(`${x.n}개 줄 묶음 · 상세 ${x.n2}행 다운로드`); };
