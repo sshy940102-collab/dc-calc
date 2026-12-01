@@ -2388,7 +2388,7 @@ function xStyleBook() {
   const font = (b, c, sz) => { const k = [b ? 1 : 0, c || "", sz || 10].join(); if (!fm.has(k)) { fm.set(k, fonts.length); fonts.push(`<font>${b ? "<b/>" : ""}<sz val="${sz || 10}"/>${c ? `<color rgb="FF${c}"/>` : ""}<name val="맑은 고딕"/><family val="3"/></font>`); } return fm.get(k); };
   const fill = c => { if (!c) return 0; if (!fl.has(c)) { fl.set(c, fills.length + 2); fills.push(`<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/><bgColor indexed="64"/></patternFill></fill>`); } return fl.get(c); };
   font(0, "", 10);
-  const sty = o => { const k = JSON.stringify(o); if (!xm.has(k)) { xm.set(k, xfs.length); xfs.push(`<xf numFmtId="${NF[o.nf || "t"]}" fontId="${font(o.b, o.c, o.sz)}" fillId="${fill(o.bg)}" borderId="${BDI[o.bd] || 0}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${o.q ? ' quotePrefix="1"' : ""}><alignment horizontal="${o.h || "general"}" vertical="center"${o.ind ? ` indent="${o.ind}"` : ""}${o.w ? ' wrapText="1"' : ""}/></xf>`); } return xm.get(k); };
+  const sty = o => { const k = JSON.stringify(o); if (!xm.has(k)) { xm.set(k, xfs.length); xfs.push(`<xf numFmtId="${NF[o.nf || "t"]}" fontId="${font(o.b, o.c, o.sz)}" fillId="${fill(o.bg)}" borderId="${BDI[o.bd] || 0}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${o.q ? ' quotePrefix="1"' : ""}><alignment horizontal="${o.h || "general"}" vertical="center"${o.ind ? ` indent="${o.ind}"` : ""}${o.w ? ' wrapText="1"' : ""}${o.sh ? ' shrinkToFit="1"' : ""}/></xf>`); } return xm.get(k); };
   sty({});
   // 선 최소화: 세로선 없음, 묶음 첫 줄 위쪽 가로선만 (T 굵은 남색 = 부문 · t 얇은 파랑 = 팀·채널 · h 연회색 = 대분류/SKU · hb = 머리글 아래)
   const bl = (side, st, c) => `<border><left/><right/>${side === "top" ? `<top style="${st}"><color rgb="FF${c}"/></top><bottom/>` : `<top/><bottom style="${st}"><color rgb="FF${c}"/></bottom>`}<diagonal/></border>`;
@@ -2453,15 +2453,26 @@ function rptXlsx(onlyShown) {
   const BDL = ["", "T", "t", "t", "h"];
   const met = [["총매출", "S", 0], ["비용(%)", "c", 1], ["원가(%)", "v", 1], ["공헌이익", "M", 0], ["(%)", "m", 1]];
   const bStart = [];
+  // 글자 잘림 방지 (사용자 2026-12-01): 글 칸 폭 = 실제 글 길이에 맞춤 (상한까지), 상한 넘는 칸만 글자 축소(shrinkToFit)
+  const vw = s => { let w = 0; for (const ch of String(s == null ? "" : s)) w += /[ㄱ-힝一-鿿]/.test(ch) ? 1.85 : /[①-⑳↑↓·→▸○%]/.test(ch) ? 1.6 : 1.1; return w; };
+  const TX = new Map(), W1 = [10, 10, 12, 14, 9, 10, 10, 9, 8, 9, 19, 40, 9, 95, 40, 52, 5, 7], HG1 = [10, 14, 15, 16, 17];
+  const CAP = { 0: 22, 1: 22, 2: 24, 3: 34, 11: 90, 13: 140, 14: 70, 15: 80 }, MIN = { 0: 10.5, 1: 10, 2: 10, 3: 12, 11: 24, 13: 30, 14: 20, 15: 20 }, mx = {};
+  for (const n of list) {
+    const mm = rptMemo(n.key), au = rptAuto(n), ml = (mm.t || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean), room = 5 - au.length;   // 증감분석 = 자동 줄(검정) 먼저 + 작성 메모(빨강) 남은 줄에, 넘치면 마지막 줄에 " / "로 이어 붙임
+    const t = { oc: rptOrgCells(n), lines: rptLines(n), im: rptImp(n), mm, io: rptIOTxt(n), memoL: [...au, ...(ml.length > room ? [...ml.slice(0, room - 1), ml.slice(room - 1).join(" / ")] : ml)], auN: au.length };
+    TX.set(n, t);
+    const upd = (c, arr) => { for (const v of arr) mx[c] = Math.max(mx[c] || 0, vw(v) * 1.12 + 2.5); };   // 굵은 글씨(합계 줄)·엑셀 실제 폭 여유
+    t.oc.forEach((v, i) => upd(i, [v])); upd(11, t.memoL); upd(13, t.im.t); upd(14, t.lines); upd(15, t.io);
+  }
+  head.forEach((h, c) => { if (CAP[c] != null) mx[c] = Math.max(mx[c] || 0, vw(h) + 1.5); });
+  for (const c in CAP) W1[c] = Math.round(Math.max(MIN[c], Math.min(CAP[c], mx[c] || MIN[c])) * 1.08 * 10) / 10;   // 엑셀이 폭을 약 7% 작게 잡음 (맑은 고딕 기준 실측)
+  const shk = (c, v) => CAP[c] != null && vw(v) * 1.12 + 1.5 > W1[c] ? 1 : 0;
   for (const n of list) {
     bStart.push(r + 1);
-    const m = n.m, bg = LVBG[n.lv], b = n.lv < 4 ? 1 : 0, oc = rptOrgCells(n), lines = rptLines(n), im = rptImp(n), mm = rptMemo(n.key), io = rptIOTxt(n), ciX = n.lv === 4 ? [null, rptCK(n.m, n.parent.m, "C") * 100, rptCK(n.m, n.parent.m, "V") * 100, null, null] : [];
-    // 증감분석 = 자동 줄(검정) 먼저 + 작성 메모(빨강) 남은 줄에, 넘치면 마지막 줄에 " / "로 이어 붙임
-    const au = rptAuto(n), ml = (mm.t || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean), room = 5 - au.length;
-    const memoL = [...au, ...(ml.length > room ? [...ml.slice(0, room - 1), ml.slice(room - 1).join(" / ")] : ml)], auN = au.length;
+    const m = n.m, bg = LVBG[n.lv], b = n.lv < 4 ? 1 : 0, { oc, lines, im, mm, io, memoL, auN } = TX.get(n), ciX = n.lv === 4 ? [null, rptCK(n.m, n.parent.m, "C") * 100, rptCK(n.m, n.parent.m, "V") * 100, null, null] : [];
     met.forEach(([nm, k, isR], j) => { r++;
       const sty = o => sty0(j === 0 ? Object.assign({}, o, { bd: BDL[n.lv] }) : o);   // 묶음 첫 줄 위에만 가로선
-      const hide = j > 0, tc = (v, o) => xCell(r, o.col, v, sty({ b, bg, h: o.h || "center", c: hide && o.rep ? (bg || "FFFFFF") : o.c }));
+      const hide = j > 0, tc = (v, o) => xCell(r, o.col, v, sty({ b, bg, h: o.h || "center", c: hide && o.rep ? (bg || "FFFFFF") : o.c, sh: shk(o.col, v) }));
       const a = isR ? m[k + "0"] : m.a[k], bb = isR ? m[k + "1"] : m.b[k];
       const d = isR ? (m["d" + k] != null ? m["d" + k] * 100 : null) : m.b[k] - m.a[k];
       const gr = isR ? "" : m.st === "N" ? "신규" : m.st === "X" ? "종료" : Math.abs(m.a[k]) > 1e-9 ? (m.b[k] - m.a[k]) / Math.abs(m.a[k]) : "-";
@@ -2475,17 +2486,16 @@ function rptXlsx(onlyShown) {
         xCell(r, 8, gr, sty({ b, bg, nf: "dp", h: typeof gr === "number" ? "general" : "center", c: sgn(gr, 0.0005) })),
         xCell(r, 9, ciX[j] == null ? "" : ciX[j], sty({ b, bg, nf: "pp", c: ciX[j] == null ? "" : sgn(-ciX[j]) })),
         xCell(r, 10, rptDgTxt(n), sty({ b, bg: DGBG[n.dg] || bg, h: "center", c: hide ? (DGBG[n.dg] || bg || "FFFFFF") : (n.dg === "G" ? "2E7D32" : DGBG[n.dg] ? "C00000" : "") })),
-        xCell(r, 11, memoL[j] || "", sty({ bg, h: "left", c: j >= auN ? "C00000" : "", q: 1 })),   // quotePrefix = 엑셀 '- 처럼 텍스트 고정 (편집 시 수식으로 안 바뀜)
+        xCell(r, 11, memoL[j] || "", sty({ bg, h: "left", c: j >= auN ? "C00000" : "", q: 1, sh: shk(11, memoL[j]) })),   // quotePrefix = 엑셀 '- 처럼 텍스트 고정 (편집 시 수식으로 안 바뀜)
         xCell(r, 12, im.v[j] == null ? "" : im.v[j], sty({ b, bg, nf: "dn", c: sgn(im.v[j]) })),
-        xCell(r, 13, im.t[j] || "", sty({ bg, h: "left", c: "404040" })),
-        xCell(r, 14, lines[j] || "", sty({ bg, h: "left", c: "404040" })),
-        xCell(r, 15, io[j] || "", sty({ bg, h: "left", c: "404040" })),
+        xCell(r, 13, im.t[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(13, im.t[j]) })),
+        xCell(r, 14, lines[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(14, lines[j]) })),
+        xCell(r, 15, io[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(15, io[j]) })),
         tc(mm.ok ? "○" : "", { col: 16, rep: 1 }),
         tc(RPT_LV[n.lv], { col: 17, rep: 1, c: "7F7F7F" })];
       X.push(`<row r="${r}">${cells.join("")}</row>`); });
   }
   // A4 가로 인쇄 (사용자 2026-12-01): K 진단 · O~R 비용세부항목·SKU IN·OUT·확인·구분 = 그룹으로 접어 둠 (화면에선 + 눌러 펼침, 접힌 채 인쇄하면 빠짐)
-  const W1 = [10, 10, 12, 14, 9, 10, 10, 9, 8, 9, 19, 40, 9, 95, 40, 52, 5, 7], HG1 = [10, 14, 15, 16, 17];
   const sh1 = xSheet(X, nC, r, hr, W1, false, 9, HG1, xBreaks(W1, HG1, 9, bStart, r, 5 * 16.5, 24 + 18 + 30, 30));   // 묶음(5줄)이 페이지 사이에서 안 잘리게
   // 시트2: 제품 줄 아래 상세 (조직 기준 = 소분류·세분류·SKU / 제품 기준 = 채널(팀·부문)·SKU), 평평한 표 — 열 값은 그 묶음 안 값이 하나면 표시
   const sp = rptSp(), dp = rptDp(), I = R.I, kbl = R.vw === "prd" ? "제품" : R.md === "b" ? "부문" : R.md === "t" ? "팀" : "채널";
