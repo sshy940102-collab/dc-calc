@@ -2292,11 +2292,21 @@ function rptEffTok(L, n) {
 }
 const rptTokJoin = T => T.map((t, i) => !i ? t.replace(/^\/ /, "") : t.startsWith("/ ") ? " " + t : ", " + t).join("");
 /* 엑셀 Impact 내용 칸 글 넓이 (rptXlsx vw와 같은 셈) · 한 칸 = 30pt 행에 8pt 2줄까지 */
-const rptVW = s => { let w = 0; for (const ch of String(s == null ? "" : s)) w += /[ㄱ-힝一-鿿]/.test(ch) ? 1.85 : /[①-⑳↑↓·→▸○%]/.test(ch) ? 1.6 : 1.1; return w; }, RPT_CELLW = 130;
-/* 글 조각을 칸에 나눠 담기 (pre = 첫 칸 머리, pre2 = 이어지는 칸 머리) */
+const rptVW = s => { let w = 0; for (const ch of String(s == null ? "" : s)) w += /[ㄱ-힝一-鿿]/.test(ch) ? 1.85 : /[①-⑳↑↓·→▸○%]/.test(ch) ? 1.6 : 1.1; return w; }, RPT_CELLW = 60.9;   // Impact 내용 칸 한 줄 폭 (10pt, 열폭 62 − 1)
+/* 항목 단위 줄 나누기 (", " 뒤 / " / " 앞에서만 끊음, "/ 기타"는 새 줄 맨 앞) · lim = 한 줄 폭 (엑셀 nLn과 같은 셈: 글넓이×1.12+1) */
+function rptLay(s, lim) {
+  const P = String(s || "").split(/(, | \/ )/), L = []; let cur = P[0];
+  for (let i = 1; i < P.length; i += 2) { const sep = P[i], t = P[i + 1], cand = cur + sep + t;
+    if (rptVW(cand) * 1.12 + 1 > lim) { if (sep === ", ") { L.push(cur + ","); cur = t; } else { L.push(cur); cur = "/ " + t; } } else cur = cand; }
+  L.push(cur); return L;
+}
+/* 한 칸(30pt 행)에 들어가나: 10pt 2줄 또는 8pt 2줄 (8pt 3줄은 잘림) → { t: 줄바꿈 넣은 글, sz } / 안 들어가면 null */
+function rptCellFit(s, W) { let L = rptLay(s, W); if (L.length <= 2 && L.every(x => rptVW(x) * 1.12 + 1 <= W)) return { t: L.join("\n") };
+  L = rptLay(s, W * 1.25); return L.length <= 2 && L.every(x => rptVW(x) * 1.12 + 1 <= W * 1.25) ? { t: L.join("\n"), sz: 8 } : null; }
+/* 글 조각을 칸에 나눠 담기 (pre = 첫 칸 머리, pre2 = 이어지는 칸 머리, W = 한 줄 폭) */
 function rptPack(T, pre, pre2, W) {
   const cells = []; let cur = []; W = W || RPT_CELLW;
-  for (const t of T) { if (cur.length && rptVW((cells.length ? pre2 : pre) + rptTokJoin([...cur, t])) > W) { cells.push(cur); cur = []; } cur.push(t); }
+  for (const t of T) { if (cur.length && !rptCellFit((cells.length ? pre2 : pre) + rptTokJoin([...cur, t]), W)) { cells.push(cur); cur = []; } cur.push(t); }
   if (cur.length) cells.push(cur);
   return cells.map((c, i) => (i ? pre2 : pre) + rptTokJoin(c));
 }
@@ -2333,17 +2343,17 @@ function rptAuto(n) {
   const fit = (L, k, pre) => { for (let c = L.cand.length; c >= 0; c--) { const T = tok(L, c); if (!T.length) return { P: [], full: true, etc: 0 }; const P = rptPack(T, pre, "↳ ", RPT_CELLW_AU); if (P.length <= k || c === 0) return { P: P.slice(0, k), full: c === L.cand.length, etc: Math.abs(L.tot - L.cand.slice(0, c).reduce((a, r) => a + r[L.key], 0)) }; } };
   const cb = rptImpBase(n), mid = cb.st ? [] : [...one("비용", "c", cb !== m ? rptCK(m, cb, "C") : m.dc, 0.00051, r => gap(r, "dc")), ...one("원가", "v", cb !== m ? rptCK(m, cb, "V") : m.dv, 0.00051, r => gap(r, "dv"))];
   let fS = fit(sc.SL, 1, "- 매출 : "), fM = fit(sc.ML, 1, "- CM : ");
-  let spare = (hasMemo ? 4 : 5) - (fS.P.length + mid.length + fM.P.length);
+  let spare = (hasMemo ? 4 : 5) - (fS.P.length + mid.length + fM.P.length), tS = 0, tM = 0;   // tS/tM = 두 칸 이미 시도함 (무한 반복 방지)
   while (spare > 0) {
-    const shS = fS.full || fS.P.length >= 2 ? -1 : fS.etc / Math.max(Math.abs(sc.SL.tot), 1e-9), shM = fM.full || fM.P.length >= 2 ? -1 : fM.etc / Math.max(Math.abs(sc.ML.tot), 1e-9);
+    const shS = tS || fS.full ? -1 : fS.etc / Math.max(Math.abs(sc.SL.tot), 1e-9), shM = tM || fM.full ? -1 : fM.etc / Math.max(Math.abs(sc.ML.tot), 1e-9);
     if (shS < 0 && shM < 0) break;
-    if (shS >= shM) fS = fit(sc.SL, 2, "- 매출 : "); else fM = fit(sc.ML, 2, "- CM : ");
+    if (shS >= shM) { fS = fit(sc.SL, 2, "- 매출 : "); tS = 1; } else { fM = fit(sc.ML, 2, "- CM : "); tM = 1; }
     spare = (hasMemo ? 4 : 5) - (fS.P.length + mid.length + fM.P.length);
   }
   n._auM = hasMemo;
   return n._au = [...fS.P, ...mid, ...fM.P];
 }
-const RPT_CELLW_AU = 95;   // 증감분석 칸 (폭 44) 8pt 2줄 ≈ 95
+const RPT_CELLW_AU = 42.9;   // 증감분석 칸 한 줄 폭 (10pt, 열폭 44 − 1)
 /* 율 기여도 (%p, 상위 P 기준) = 율효과 + 믹스효과 = (27 금액/P 27 매출 − 26 금액/P 26 매출) − (27 비중 − 26 비중) × P 26 율
    → 평균보다 율 높은 품목 비중↑ = +, 낮은 품목 비중↑ = − · 하위 합 = P Δ율 (k = "C" 비용 / "V" 원가) */
 const rptCK = (m, P, k) => { const e = 1e-9, d = (x, S) => Math.abs(S) > e ? x / S : 0, w0 = d(m.a.S, P.a.S), w1 = d(m.b.S, P.b.S), r0 = Math.abs(P.a.S) > e ? P.a[k] / P.a.S : 0;
@@ -2534,6 +2544,12 @@ function rptXlsx(onlyShown) {
   for (const c in CAP) W1[c] = Math.round(Math.max(MIN[c], Math.min(CAP[c], mx[c] || MIN[c])) * 1.08 * 10) / 10;   // 엑셀이 폭을 약 7% 작게 잡음 (맑은 고딕 기준 실측)
   const shk = (c, v) => !WR[c] && CAP[c] != null && vw(v) * 1.12 + 1.5 > W1[c] ? 1 : 0;
   const nLn = (c, v) => !v ? 1 : Math.max(1, Math.ceil((vw(v) * 1.12 + 1) / (W1[c] / 1.08 - 1)));   // 줄바꿈 칸 줄 수 (단어 단위 줄바꿈 여유 포함)
+  // (2026-12-03 사용자: "기타 -" / "10"처럼 숫자 중간에서 줄이 끊기지 않게, 항목 단위로 줄바꿈 — "/ 기타 -10"은 새 줄 맨 앞) → 자동 글만 직접 \n 넣음 (작성 메모는 그대로)
+  const wrapT = (c, s) => {
+    if (!s) return { t: s }; const LW = W1[c] / 1.08 - 1, f = rptCellFit(s, LW);
+    if (f) return f;   // 10pt 2줄 → 그대로 / 아니면 8pt 2줄
+    return { t: rptLay(s, LW * 1.25).join("\n"), sz: 8 };   // 그래도 넘치는 글(이름 하나가 아주 긴 비용·원가 줄 등)은 8pt로 줄바꿈만
+  };
   const rowHt = () => 30;   // 모든 행 2줄 높이 고정 (사용자 C안 2026-12-01: 행 높이 균일, 페이지 늘어도 OK) · 2줄 넘는 글은 글자 8pt
   const bH = [];
   for (const n of list) {
@@ -2555,9 +2571,9 @@ function rptXlsx(onlyShown) {
         xCell(r, 8, gr, sty({ b, bg, nf: "dp", h: typeof gr === "number" ? "general" : "center", c: sgn(gr, 0.0005) })),
         xCell(r, 9, ciX[j] == null ? "" : ciX[j], sty({ b, bg, nf: "pp", c: ciX[j] == null ? "" : sgn(-ciX[j]) })),
         xCell(r, 10, rptDgTxt(n), sty({ b, bg: DGBG[n.dg] || bg, h: "center", c: hide ? (DGBG[n.dg] || bg || "FFFFFF") : (n.dg === "G" ? "2E7D32" : DGBG[n.dg] ? "C00000" : "") })),
-        xCell(r, 11, memoL[j] || "", sty({ bg, h: "left", c: j >= auN ? "C00000" : "", q: 1, w: 1, sz: nLn(11, memoL[j]) > 2 ? 8 : undefined })),   // quotePrefix = 엑셀 '- 처럼 텍스트 고정 (편집 시 수식으로 안 바뀜)
+        ...(j < auN ? (w => [xCell(r, 11, w.t || "", sty({ bg, h: "left", c: "", q: 1, w: 1, sz: w.sz }))])(wrapT(11, memoL[j])) : [xCell(r, 11, memoL[j] || "", sty({ bg, h: "left", c: "C00000", q: 1, w: 1, sz: nLn(11, memoL[j]) > 2 ? 8 : undefined }))]),   // quotePrefix = 엑셀 '- 처럼 텍스트 고정 (편집 시 수식으로 안 바뀜)
         xCell(r, 12, im.v[j] == null ? "" : im.v[j], sty({ b, bg, nf: "dn", c: sgn(im.v[j]) })),
-        xCell(r, 13, im.t[j] || "", sty({ bg, h: "left", c: "404040", w: 1, sz: nLn(13, im.t[j]) > 2 ? 8 : undefined })),
+        (w => xCell(r, 13, w.t || "", sty({ bg, h: "left", c: "404040", w: 1, sz: w.sz })))(wrapT(13, im.t[j])),
         xCell(r, 14, lines[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(14, lines[j]) })),
         xCell(r, 15, io[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(15, io[j]) })),
         tc(mm.ok ? "○" : "", { col: 16, rep: 1 }),
