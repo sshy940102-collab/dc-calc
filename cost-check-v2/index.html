@@ -2268,7 +2268,7 @@ function rptSmCh(n) {
 const rptImpBase = n => n.lv === 4 ? n.parent.m : n.m;
 /* kids [{k, m}] → ↑↓ 문구 (매출 금액, 비용율·원가율 기여 %p, CM 금액) */
 function rptChg(m, kids, nmF) {
-  const rows = kids.map(k => ({ k: k.k, nm: nmF ? nmF(k.k) : k.k, s: k.m.dS, mm: k.m.dM, c: rptCK(k.m, m, "C"), v: rptCK(k.m, m, "V"), dc: k.m.dc, dv: k.m.dv, st: k.m.st }));
+  const rows = kids.map(k => ({ k: k.k, nm: nmF ? nmF(k.k) : k.k, s: k.m.dS, mm: k.m.dM, c: rptCK(k.m, m, "C"), v: rptCK(k.m, m, "V"), dc: k.m.dc, dv: k.m.dv, st: k.m.st, km: k.m }));
   const pick = (key, th, fmt, k = 2) => { const up = rows.filter(r => r[key] >= th).sort((a, b) => b[key] - a[key]).slice(0, k), dn = rows.filter(r => r[key] <= -th).sort((a, b) => a[key] - b[key]).slice(0, k);
     return [up.length ? "↑ " + up.map(r => `${r.k} ${fmt(r[key])}`).join(", ") : "", dn.length ? "↓ " + dn.map(r => `${r.k} ${fmt(r[key])}`).join(", ") : ""].filter(Boolean).join(" / "); };
   // (2026-12-03 사용자: 원가효과 내용 삭제, 매출효과·비용효과는 나열한 합이 줄 증감 / 기여도 %p와 맞게, 기타 비중 작게)
@@ -2341,7 +2341,11 @@ function rptAuto(n) {
   // (2026-12-03 사용자: 증감분석 매출·CM도 나열 합 = 증감) → Impact 내용과 같은 후보(큰 순, 합 ±10%) + 기타, 칸(폭 44) 넘치면 바로 밑 "↳ " — 작성 메모 있으면 한 줄은 비워 둠
   const tok = (L, n) => { const out = L.cand.slice(0, n), etc = L.tot - out.reduce((a, r) => a + r[L.key], 0), T = out.map(r => `${r.nm} ${L.fmt(r[L.key])}`); if (Math.abs(etc) >= L.th) T.push(`${T.length ? "/ " : ""}기타 ${L.fmt(etc)}`); return T; };
   const fit = (L, k, pre) => { for (let c = L.cand.length; c >= 0; c--) { const T = tok(L, c); if (!T.length) return { P: [], full: true, etc: 0 }; const P = rptPack(T, pre, "↳ ", RPT_CELLW_AU); if (P.length <= k || c === 0) return { P: P.slice(0, k), full: c === L.cand.length, etc: Math.abs(L.tot - L.cand.slice(0, c).reduce((a, r) => a + r[L.key], 0)) }; } };
-  const cb = rptImpBase(n), mid = cb.st ? [] : [...one("비용", "c", cb !== m ? rptCK(m, cb, "C") : m.dc, 0.00051, r => gap(r, "dc")), ...one("원가", "v", cb !== m ? rptCK(m, cb, "V") : m.dv, 0.00051, r => gap(r, "dv"))];
+  const cb = rptImpBase(n);
+  // 기여도 기준으로 하나도 안 걸리는 제품 줄만 별도로 = 자기 줄 율 증감 기준으로 다시 고름 (2026-12-03 사용자: 특수분유 기여도 0.0%p인데 비용율 -15.7%p)
+  const own = cb !== m ? rows.map(r => ({ ...r, c: rptCK(r.km, m, "C"), v: rptCK(r.km, m, "V") })) : null;
+  const oneF = (nm, key, totB, totO, fmt) => { const a = one(nm, key, totB, 0.00051, fmt); if (a.length || !own) return a; const p = rptPickSum(own, key, totO, 0.00051); return p.length ? [`- ${nm} : ` + p.map(r => `${r.nm} ${fmt(r)}`).join(", ")] : []; };
+  const mid = cb.st ? [] : [...oneF("비용", "c", cb !== m ? rptCK(m, cb, "C") : m.dc, m.dc, r => gap(r, "dc")), ...oneF("원가", "v", cb !== m ? rptCK(m, cb, "V") : m.dv, m.dv, r => gap(r, "dv"))];
   let fS = fit(sc.SL, 1, "- 매출 : "), fM = fit(sc.ML, 1, "- CM : ");
   let spare = (hasMemo ? 4 : 5) - (fS.P.length + mid.length + fM.P.length), tS = 0, tM = 0;   // tS/tM = 두 칸 이미 시도함 (무한 반복 방지)
   while (spare > 0) {
