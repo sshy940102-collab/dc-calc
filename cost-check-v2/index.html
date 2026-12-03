@@ -2238,11 +2238,13 @@ function rptImp(n, scOrg) {   // scOrg = 요약 탭: 소분류 대신 하위 조
   let tS, tC, t3 = "";
   if (scOrg || !sc.SL) { tS = "매출효과" + (sc.S ? " : " + sc.S : ""); tC = "비용효과" + (sc.C ? " : 비용율 " + sc.C : ""); }
   else {
-    const pS = ["매출효과 : ", "↳ 매출효과 이어서 : "], pC = ["비용효과 : 비용율 ", "↳ 비용효과 이어서 : "];
+    // (2026-12-03 사용자 정정: 매출이 넘치면 매출 두 칸 → 비용효과는 한 칸 내려서 3번째 칸, 비용이 넘치면 비용효과 바로 밑에 이어서 — 항상 붙어 있게)
+    const pS = ["매출효과 : ", "↳ "], pC = ["비용효과 : 비용율 ", "↳ "];
     let fS = rptFit(sc.SL, 1, ...pS), fC = sc.CL ? rptFit(sc.CL, 1, ...pC) : { P: [], full: true, etc: 0 };
     const shS = fS.full ? -1 : fS.etc / Math.max(Math.abs(sc.SL.tot), 1e-9), shC = fC.full ? -1 : fC.etc / Math.max(Math.abs(sc.CL.tot), 1e-9);
     if (shS >= 0 || shC >= 0) { if (shS >= shC) fS = rptFit(sc.SL, 2, ...pS); else fC = rptFit(sc.CL, 2, ...pC); }
-    tS = fS.P[0] || "매출효과"; tC = fC.P[0] || "비용효과"; t3 = fS.P[1] || fC.P[1] || "";
+    const cells = [...(fS.P.length ? fS.P : ["매출효과"]), ...(fC.P.length ? fC.P : ["비용효과"])];
+    [tS, tC, t3] = [cells[0], cells[1], cells[2] || ""];
   }
   return { v: [m.eS, m.eC, m.eV, m.dM, null], t: [tS, tC, t3, "CM 증감 계" + (Math.abs(m.eX) >= 0.5 ? ` (기타 ${fD(m.eX)})` : ""), tt] };
 }
