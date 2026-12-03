@@ -2234,32 +2234,68 @@ function rptImp(n, scOrg) {   // scOrg = 요약 탭: 소분류 대신 하위 조
   const sc = scOrg || rptSmCh(n);
   if (m.st) return { v: [null, null, null, m.dM, null], t: [sc.S ? "매출 " + sc.S : "", "", "", m.st === "N" ? "CM 증감 (신규)" : m.st === "Z" ? "CM 증감 (매출없음)" : "CM 증감 (종료)", tt] };
   // (2026-12-01 사용자: 비용효과 괄호 = DC·장려금·판관 단순 금액 증감은 불필요 → 삭제)
-  const cs = "";
-  return { v: [m.eS, m.eC, m.eV, m.dM, null], t: ["매출효과" + (sc.S ? " : " + sc.S : ""), "비용효과" + cs + (sc.C ? " : 비용율 " + sc.C : ""), "", "CM 증감 계" + (Math.abs(m.eX) >= 0.5 ? ` (기타 ${fD(m.eX)})` : ""), tt] };
+  // (2026-12-03 사용자: 원가 줄 칸이 비니까 매출효과·비용효과가 길면 두 칸 써도 됨) → 각자 한 칸에 맞춰 보고, 넘치는 쪽이 3번째 칸(원가 줄)을 이어서 씀 (둘 다 넘치면 기타 비중 큰 쪽)
+  let tS, tC, t3 = "";
+  if (scOrg || !sc.SL) { tS = "매출효과" + (sc.S ? " : " + sc.S : ""); tC = "비용효과" + (sc.C ? " : 비용율 " + sc.C : ""); }
+  else {
+    const pS = ["매출효과 : ", "↳ 매출효과 이어서 : "], pC = ["비용효과 : 비용율 ", "↳ 비용효과 이어서 : "];
+    let fS = rptFit(sc.SL, 1, ...pS), fC = sc.CL ? rptFit(sc.CL, 1, ...pC) : { P: [], full: true, etc: 0 };
+    const shS = fS.full ? -1 : fS.etc / Math.max(Math.abs(sc.SL.tot), 1e-9), shC = fC.full ? -1 : fC.etc / Math.max(Math.abs(sc.CL.tot), 1e-9);
+    if (shS >= 0 || shC >= 0) { if (shS >= shC) fS = rptFit(sc.SL, 2, ...pS); else fC = rptFit(sc.CL, 2, ...pC); }
+    tS = fS.P[0] || "매출효과"; tC = fC.P[0] || "비용효과"; t3 = fS.P[1] || fC.P[1] || "";
+  }
+  return { v: [m.eS, m.eC, m.eV, m.dM, null], t: [tS, tC, t3, "CM 증감 계" + (Math.abs(m.eX) >= 0.5 ? ` (기타 ${fD(m.eX)})` : ""), tt] };
 }
 /* Impact 내용용 소분류별 증감: 매출 = 금액, 비용·원가 = 이 줄 Δ율에 대한 기여 %p (소분류 합 = 줄 Δ율) · ↑ 2개 / ↓ 2개 */
 function rptSmCh(n) {
   if (n._sc) return n._sc;
   const R = rptR(n);
-  return n._sc = rptChg(rptImpBase(n), rptKids(n.L, R.ki, R.X));   // 제품 줄(lv4)은 상위 줄 기준 (하위 합 = 그 줄 기여도 칸) · 합계 줄은 자기 줄 기준 (하위 합 = 그 줄 Δ율)
+  // Impact 내용 이름은 짧게 (한 칸에 더 많이 → 기타 비중↓, 2026-12-03): SKU = 코드·끝괄호 뺀 이름, 세분류 = 그대로, 그 외(채널·소분류) = 앞 코드 뺀 별칭
+  const f = R.ki === R.I.sku ? rptSkuNm : R.ki === R.I.se ? (s => String(s || "")) : rptNick, kids = rptKids(n.L, R.ki, R.X), cnt = new Map();
+  for (const x of kids) { const v = f(x.k); cnt.set(v, (cnt.get(v) || 0) + 1); }
+  const nm = s => { const v = f(s); return cnt.get(v) > 1 ? String(s || "") : v; };   // 짧게 했더니 겹치면 (I3.커피빵·J3.커피빵) 원래 이름
+  return n._sc = rptChg(rptImpBase(n), kids, nm);   // 제품 줄(lv4)은 상위 줄 기준 (하위 합 = 그 줄 기여도 칸) · 합계 줄은 자기 줄 기준 (하위 합 = 그 줄 Δ율)
 }
 /* Impact 내용·증감분석 자동 줄의 율 기준: 제품 줄 = 상위 줄 (기여도 칸과 같은 기준, 2026-12-03 사용자) · 드릴·시트2는 rptBase 그대로 */
 const rptImpBase = n => n.lv === 4 ? n.parent.m : n.m;
 /* kids [{k, m}] → ↑↓ 문구 (매출 금액, 비용율·원가율 기여 %p, CM 금액) */
-function rptChg(m, kids) {
-  const rows = kids.map(k => ({ k: k.k, s: k.m.dS, mm: k.m.dM, c: rptCK(k.m, m, "C"), v: rptCK(k.m, m, "V"), dc: k.m.dc, dv: k.m.dv, st: k.m.st }));
+function rptChg(m, kids, nmF) {
+  const rows = kids.map(k => ({ k: k.k, nm: nmF ? nmF(k.k) : k.k, s: k.m.dS, mm: k.m.dM, c: rptCK(k.m, m, "C"), v: rptCK(k.m, m, "V"), dc: k.m.dc, dv: k.m.dv, st: k.m.st }));
   const pick = (key, th, fmt, k = 2) => { const up = rows.filter(r => r[key] >= th).sort((a, b) => b[key] - a[key]).slice(0, k), dn = rows.filter(r => r[key] <= -th).sort((a, b) => a[key] - b[key]).slice(0, k);
     return [up.length ? "↑ " + up.map(r => `${r.k} ${fmt(r[key])}`).join(", ") : "", dn.length ? "↓ " + dn.map(r => `${r.k} ${fmt(r[key])}`).join(", ") : ""].filter(Boolean).join(" / "); };
-  // (2026-12-03 사용자: 원가효과 내용 삭제, 매출효과·비용효과는 나열한 합이 줄 증감 / 기여도 %p와 맞게)
-  //  → 절대값 큰 순으로 담다가 합이 하위 전체 합(= 줄 증감 또는 기여도) ±10% 안이면 멈춤 (최대 6개), 남는 차이가 표시 단위 이상이면 "기타"로 붙여 합 = 정확히 일치
-  const pickSum = (key, th, fmt) => {
+  // (2026-12-03 사용자: 원가효과 내용 삭제, 매출효과·비용효과는 나열한 합이 줄 증감 / 기여도 %p와 맞게, 기타 비중 작게)
+  //  → 후보 = 절대값 큰 순으로 담다가 합이 하위 전체 합(= 줄 증감 또는 기여도) ±10% 안이면 멈춤 (최대 20개) · 실제로 몇 개 쓸지는 rptImp에서 칸 넓이로 정함 · 남는 차이 = "기타" (합 정확히 일치)
+  const cand = (key, th, fmt) => {
     const tot = rows.reduce((a, r) => a + (r[key] || 0), 0), tol = Math.max(Math.abs(tot) * 0.1, th);
     const c = rows.filter(r => Math.abs(r[key]) >= th).sort((a, b) => Math.abs(b[key]) - Math.abs(a[key])), out = []; let s = 0;
-    for (const r of c) { if (out.length >= 6 || (out.length && Math.abs(s - tot) <= tol)) break; out.push(r); s += r[key]; }
-    const up = out.filter(r => r[key] > 0).sort((a, b) => b[key] - a[key]), dn = out.filter(r => r[key] < 0).sort((a, b) => a[key] - b[key]), etc = tot - s;
-    return [up.length ? "↑ " + up.map(r => `${r.k} ${fmt(r[key])}`).join(", ") : "", dn.length ? "↓ " + dn.map(r => `${r.k} ${fmt(r[key])}`).join(", ") : "", Math.abs(etc) >= th ? `기타 ${fmt(etc)}` : ""].filter(Boolean).join(" / ");
+    for (const r of c) { if (out.length >= 20 || (out.length && Math.abs(s - tot) <= tol)) break; out.push(r); s += r[key]; }
+    return { cand: out, key, th, fmt, tot };
   };
-  return { rows, S: pickSum("s", 0.5, fD), C: m.st ? "" : pickSum("c", 0.0005, fPP), V: m.st ? "" : pick("v", 0.0005, fPP), M: pick("mm", 0.5, fD) };
+  const SL = cand("s", 0.5, fD), CL = cand("c", 0.0005, fPP);
+  return { rows, SL, CL: m.st ? null : CL, S: rptTokJoin(rptEffTok(SL, SL.cand.length)), C: m.st ? "" : rptTokJoin(rptEffTok(CL, CL.cand.length)), V: m.st ? "" : pick("v", 0.0005, fPP), M: pick("mm", 0.5, fD) };
+}
+/* 효과 목록 → 글 조각 (앞 n개 + 기타): "↑ a +1" "b +2" "/ ↓ c -1" "/ 기타 +3" */
+function rptEffTok(L, n) {
+  const k = L.key, out = L.cand.slice(0, n), etc = L.tot - out.reduce((a, r) => a + r[k], 0), T = [];
+  out.filter(r => r[k] > 0).sort((a, b) => b[k] - a[k]).forEach((r, i) => T.push((i ? "" : "↑ ") + `${r.nm} ${L.fmt(r[k])}`));
+  out.filter(r => r[k] < 0).sort((a, b) => a[k] - b[k]).forEach((r, i) => T.push((i ? "" : (T.length ? "/ " : "") + "↓ ") + `${r.nm} ${L.fmt(r[k])}`));
+  if (Math.abs(etc) >= L.th) T.push((T.length ? "/ " : "") + `기타 ${L.fmt(etc)}`);
+  return T;
+}
+const rptTokJoin = T => T.map((t, i) => !i ? t.replace(/^\/ /, "") : t.startsWith("/ ") ? " " + t : ", " + t).join("");
+/* 엑셀 Impact 내용 칸 글 넓이 (rptXlsx vw와 같은 셈) · 한 칸 = 30pt 행에 8pt 2줄까지 */
+const rptVW = s => { let w = 0; for (const ch of String(s == null ? "" : s)) w += /[ㄱ-힝一-鿿]/.test(ch) ? 1.85 : /[①-⑳↑↓·→▸○%]/.test(ch) ? 1.6 : 1.1; return w; }, RPT_CELLW = 130;
+/* 글 조각을 칸에 나눠 담기 (pre = 첫 칸 머리, pre2 = 이어지는 칸 머리) */
+function rptPack(T, pre, pre2) {
+  const cells = []; let cur = [];
+  for (const t of T) { if (cur.length && rptVW((cells.length ? pre2 : pre) + rptTokJoin([...cur, t])) > RPT_CELLW) { cells.push(cur); cur = []; } cur.push(t); }
+  if (cur.length) cells.push(cur);
+  return cells.map((c, i) => (i ? pre2 : pre) + rptTokJoin(c));
+}
+/* 칸 k개 안에 들어가는 최대 개수로 나눈 결과 */
+function rptFit(L, k, pre, pre2) {
+  for (let n = L.cand.length; n >= 1; n--) { const P = rptPack(rptEffTok(L, n), pre, pre2); if (P.length <= k) return { n, P, full: n === L.cand.length, etc: Math.abs(L.tot - L.cand.slice(0, n).reduce((a, r) => a + r[L.key], 0)) }; }
+  const T = rptEffTok(L, 0); return { n: 0, P: T.length ? [pre + rptTokJoin(T)] : [], full: !L.cand.length, etc: Math.abs(L.tot) };
 }
 /* 소분류 짧은 이름: 앞 코드(B03.) 빼고, 괄호 있으면 괄호 안 이름(저가·그릭 같은 수식어면 "SY 저가"), 괄호 없으면 "시유 GT900" → "GT900" */
 const RPT_NICK = { "아이엠마더": "마더", "불가리스요거트": "불가리스" };
@@ -2366,7 +2402,7 @@ function renderRpt() {
   for (const n of rows) {
     const oc = rptOrgCells(n), mm = rptMemo(n.key), im = rptImp(n), isO = autoO || RPT.open.has(n.key), kb = rptBase(n);
     H.push(`<tr class="lv${n.lv}" data-rk="${esc(n.key)}"><td><span class="dg d${n.dg}">${esc(rptDgTxt(n))}</span></td>${oc.map((v, i) => `<td>${n.lv === 4 && i === 3 ? `<span class="tg">${isO ? "▾" : "▸"}</span> ` : ""}${esc(v)}</td>`).join("")}${n.lv === 4 ? mcell(n.m, rptCK(n.m, n.parent.m, "C"), rptCK(n.m, n.parent.m, "V")) : mcell(n.m)}
-      <td class="tl">${rptLines(n).filter(Boolean).map(esc).join("<br>")}</td><td class="tl">${(sc => [sc.S && "매출 " + sc.S, sc.C && "비용율 " + sc.C, im.t[4]].filter(Boolean).map(esc).join("<br>"))(rptSmCh(n))}</td><td class="tl">${rptIOTxt(n).filter(Boolean).map(esc).join("<br>")}</td>
+      <td class="tl">${rptLines(n).filter(Boolean).map(esc).join("<br>")}</td><td class="tl">${[im.t[0], im.t[1], im.t[2], im.t[4]].filter(t => t && !/^(매출효과|비용효과)$/.test(t)).map(esc).join("<br>")}</td><td class="tl">${rptIOTxt(n).filter(Boolean).map(esc).join("<br>")}</td>
       <td class="memo">${(a => a.length ? `<div class="auto" title="자동: 증감 큰 소분류부터, 합이 줄 증감 ±10% 안에 들 때까지 (최대 3개) · 비용 = 기여도 %p">${a.map(esc).join("<br>")}</div>` : "")(rptAuto(n))}<textarea data-mk="${esc(n.key)}" placeholder="사유·전략 작성 (엑셀에 빨간 글자)">${esc(mm.t)}</textarea></td><td style="text-align:center"><input type="checkbox" data-ck="${esc(n.key)}"${mm.ok ? " checked" : ""}></td></tr>`);
     if (n.lv === 4 && isO) {
       // 드릴: 조직 기준 = 소분류 → 세분류 → SKU (소분류 단위면 세분류 → SKU) / 제품 기준 = 채널(팀·부문) → SKU · 목록 조회로 고른 값은 자동 펼침
