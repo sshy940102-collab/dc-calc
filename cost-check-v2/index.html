@@ -2230,9 +2230,12 @@ function rptLines(n) {
 /* Impact: 숫자 5개 + 내용 5개 (총매출 줄=매출효과, 비용 줄=비용효과, 원가 줄=원가효과, 공헌이익 줄=ΔCM, CM% 줄=소분류 TOP3) */
 function rptImp(n, scOrg) {   // scOrg = 요약 탭: 소분류 대신 하위 조직(팀·채널) 기준
   const m = n.m, top = scOrg ? [] : rptTop(n);
-  const tt = scOrg ? (scOrg.M ? "CM " + scOrg.M : "") : top.length ? `CM${m.dM >= 0 ? "↑" : "↓"} ${rptR(n).kn}: ` + top.map(x => `${x.k} ${fD(x.v)}`).join(" · ") : "";
-  const sc = scOrg || rptSmCh(n);
-  if (m.st) return { v: [null, null, null, m.dM, null], t: [sc.S ? "매출 " + sc.S : "", "", "", m.st === "N" ? "CM 증감 (신규)" : m.st === "Z" ? "CM 증감 (매출없음)" : "CM 증감 (종료)", tt] };
+  const sc = scOrg || rptSmCh(n), nmOf = new Map((sc.rows || []).map(r => [r.k, r.nm || r.k]));
+  const tt = scOrg ? (scOrg.M ? "CM " + scOrg.M : "") : top.length ? `CM${m.dM >= 0 ? "↑" : "↓"} ${rptR(n).kn}: ` + top.map(x => `${nmOf.get(x.k) || x.k} ${fD(x.v)}`).join(" · ") : "";
+  if (m.st) { const st = m.st === "N" ? "CM 증감 (신규)" : m.st === "Z" ? "CM 증감 (매출없음)" : "CM 증감 (종료)";
+    if (scOrg || !sc.SL) return { v: [null, null, null, m.dM, null], t: [sc.S ? "매출 " + sc.S : "", "", "", st, tt] };
+    const fS = rptFit(sc.SL, 1, "매출 ", "↳ "), fM = rptFit(sc.ML, 2, st + " : ", "↳ ");   // 신규·종료 줄도 칸 넓이에 맞춤 (합 = 증감, 기타 포함)
+    return { v: [null, null, null, m.dM, null], t: [fS.P[0] || "", "", "", fM.P[0] || st, fM.P.length ? fM.P[1] || "" : tt] }; }
   // (2026-12-01 사용자: 비용효과 괄호 = DC·장려금·판관 단순 금액 증감은 불필요 → 삭제)
   // (2026-12-03 사용자: 원가 줄 칸이 비니까 매출효과·비용효과가 길면 두 칸 써도 됨) → 각자 한 칸에 맞춰 보고, 넘치는 쪽이 3번째 칸(원가 줄)을 이어서 씀 (둘 다 넘치면 기타 비중 큰 쪽)
   let tS, tC, t3 = "";
@@ -2246,7 +2249,10 @@ function rptImp(n, scOrg) {   // scOrg = 요약 탭: 소분류 대신 하위 조
     const cells = [...(fS.P.length ? fS.P : ["매출효과"]), ...(fC.P.length ? fC.P : ["비용효과"])];
     [tS, tC, t3] = [cells[0], cells[1], cells[2] || ""];
   }
-  return { v: [m.eS, m.eC, m.eV, m.dM, null], t: [tS, tC, t3, "CM 증감 계" + (Math.abs(m.eX) >= 0.5 ? ` (기타 ${fD(m.eX)})` : ""), tt] };
+  // (2026-12-03 사용자: CM 증감 계도 합이 맞게) → 공헌이익 줄 = "CM 증감 계 : ↑… / ↓… / 기타" (합 = ΔCM), 넘치면 바로 밑 CM% 줄에 "↳ " (예전 CM TOP3 자리)
+  let t4 = "CM 증감 계" + (Math.abs(m.eX) >= 0.5 ? ` (매출·비용·원가 외 ${fD(m.eX)})` : ""), t5 = tt;
+  if (!scOrg && sc.ML) { const fM = rptFit(sc.ML, 2, t4 + " : ", "↳ "); if (fM.P.length) { t4 = fM.P[0]; t5 = fM.P[1] || ""; } }
+  return { v: [m.eS, m.eC, m.eV, m.dM, null], t: [tS, tC, t3, t4, t5] };
 }
 /* Impact 내용용 소분류별 증감: 매출 = 금액, 비용·원가 = 이 줄 Δ율에 대한 기여 %p (소분류 합 = 줄 Δ율) · ↑ 2개 / ↓ 2개 */
 function rptSmCh(n) {
@@ -2273,8 +2279,8 @@ function rptChg(m, kids, nmF) {
     for (const r of c) { if (out.length >= 20 || (out.length && Math.abs(s - tot) <= tol)) break; out.push(r); s += r[key]; }
     return { cand: out, key, th, fmt, tot };
   };
-  const SL = cand("s", 0.5, fD), CL = cand("c", 0.0005, fPP);
-  return { rows, SL, CL: m.st ? null : CL, S: rptTokJoin(rptEffTok(SL, SL.cand.length)), C: m.st ? "" : rptTokJoin(rptEffTok(CL, CL.cand.length)), V: m.st ? "" : pick("v", 0.0005, fPP), M: pick("mm", 0.5, fD) };
+  const SL = cand("s", 0.5, fD), CL = cand("c", 0.0005, fPP), ML = cand("mm", 0.5, fD);
+  return { rows, SL, ML, CL: m.st ? null : CL, S: rptTokJoin(rptEffTok(SL, SL.cand.length)), C: m.st ? "" : rptTokJoin(rptEffTok(CL, CL.cand.length)), V: m.st ? "" : pick("v", 0.0005, fPP), M: pick("mm", 0.5, fD) };
 }
 /* 효과 목록 → 글 조각 (앞 n개 + 기타): "↑ a +1" "b +2" "/ ↓ c -1" "/ 기타 +3" */
 function rptEffTok(L, n) {
@@ -2288,9 +2294,9 @@ const rptTokJoin = T => T.map((t, i) => !i ? t.replace(/^\/ /, "") : t.startsWit
 /* 엑셀 Impact 내용 칸 글 넓이 (rptXlsx vw와 같은 셈) · 한 칸 = 30pt 행에 8pt 2줄까지 */
 const rptVW = s => { let w = 0; for (const ch of String(s == null ? "" : s)) w += /[ㄱ-힝一-鿿]/.test(ch) ? 1.85 : /[①-⑳↑↓·→▸○%]/.test(ch) ? 1.6 : 1.1; return w; }, RPT_CELLW = 130;
 /* 글 조각을 칸에 나눠 담기 (pre = 첫 칸 머리, pre2 = 이어지는 칸 머리) */
-function rptPack(T, pre, pre2) {
-  const cells = []; let cur = [];
-  for (const t of T) { if (cur.length && rptVW((cells.length ? pre2 : pre) + rptTokJoin([...cur, t])) > RPT_CELLW) { cells.push(cur); cur = []; } cur.push(t); }
+function rptPack(T, pre, pre2, W) {
+  const cells = []; let cur = []; W = W || RPT_CELLW;
+  for (const t of T) { if (cur.length && rptVW((cells.length ? pre2 : pre) + rptTokJoin([...cur, t])) > W) { cells.push(cur); cur = []; } cur.push(t); }
   if (cur.length) cells.push(cur);
   return cells.map((c, i) => (i ? pre2 : pre) + rptTokJoin(c));
 }
@@ -2317,19 +2323,27 @@ function rptPickSum(rows, key, tot, th) {
 }
 /* 증감분석 자동 줄 (검은 글자): 매출 금액 · 비용/원가 = 소분류 자기 율 Gap (27율 − 26율, 사용자 요청 2026-11-25; 고르는 기준은 기여도 %p 합) · CM 금액 */
 function rptAuto(n) {
-  if (n._au) return n._au;
-  const m = n.m, rows = rptSmCh(n).rows, L = [], R0 = rptR(n), nk = R0.ki === R0.I.se ? (s => String(s || "")) : rptNick;   // 세분류는 이름 그대로 (줄이면 "라떼 30T"·"라떼(제로) 30T"가 둘 다 "30T")
+  const hasMemo = !!(rptMemo(n.key).t || "").trim();
+  if (n._au && n._auM === hasMemo) return n._au;
+  const m = n.m, sc = rptSmCh(n), rows = sc.rows, R0 = rptR(n);   // 이름 = r.nm (rptSmCh: 세분류 그대로, 겹치면 원래 이름)
   const gap = (r, k) => r.st === "N" ? "(신규)" : r.st === "X" ? "(종료)" : r[k] == null ? "-" : fPP(r[k]);
-  const ln = (nm, key, tot, th, fmt) => { const p = rptPickSum(rows, key, tot, th); if (p.length) L.push(`- ${nm} : ` + p.map(r => `${nk(r.k)} ${fmt(r)}`).join(", ")); };
-  ln("매출", "s", m.dS, 0.51, r => fD(r.s));   // 반올림하면 0으로 보이는 것(±0.5 이하)은 제외
-  const cb = rptImpBase(n);
-  if (!cb.st) {
-    ln("비용", "c", cb !== m ? rptCK(m, cb, "C") : m.dc, 0.00051, r => gap(r, "dc"));
-    ln("원가", "v", cb !== m ? rptCK(m, cb, "V") : m.dv, 0.00051, r => gap(r, "dv"));
+  const one = (nm, key, tot, th, fmt) => { const p = rptPickSum(rows, key, tot, th); return p.length ? [`- ${nm} : ` + p.map(r => `${r.nm} ${fmt(r)}`).join(", ")] : []; };
+  // (2026-12-03 사용자: 증감분석 매출·CM도 나열 합 = 증감) → Impact 내용과 같은 후보(큰 순, 합 ±10%) + 기타, 칸(폭 44) 넘치면 바로 밑 "↳ " — 작성 메모 있으면 한 줄은 비워 둠
+  const tok = (L, n) => { const out = L.cand.slice(0, n), etc = L.tot - out.reduce((a, r) => a + r[L.key], 0), T = out.map(r => `${r.nm} ${L.fmt(r[L.key])}`); if (Math.abs(etc) >= L.th) T.push(`${T.length ? "/ " : ""}기타 ${L.fmt(etc)}`); return T; };
+  const fit = (L, k, pre) => { for (let c = L.cand.length; c >= 0; c--) { const T = tok(L, c); if (!T.length) return { P: [], full: true, etc: 0 }; const P = rptPack(T, pre, "↳ ", RPT_CELLW_AU); if (P.length <= k || c === 0) return { P: P.slice(0, k), full: c === L.cand.length, etc: Math.abs(L.tot - L.cand.slice(0, c).reduce((a, r) => a + r[L.key], 0)) }; } };
+  const cb = rptImpBase(n), mid = cb.st ? [] : [...one("비용", "c", cb !== m ? rptCK(m, cb, "C") : m.dc, 0.00051, r => gap(r, "dc")), ...one("원가", "v", cb !== m ? rptCK(m, cb, "V") : m.dv, 0.00051, r => gap(r, "dv"))];
+  let fS = fit(sc.SL, 1, "- 매출 : "), fM = fit(sc.ML, 1, "- CM : ");
+  let spare = (hasMemo ? 4 : 5) - (fS.P.length + mid.length + fM.P.length);
+  while (spare > 0) {
+    const shS = fS.full || fS.P.length >= 2 ? -1 : fS.etc / Math.max(Math.abs(sc.SL.tot), 1e-9), shM = fM.full || fM.P.length >= 2 ? -1 : fM.etc / Math.max(Math.abs(sc.ML.tot), 1e-9);
+    if (shS < 0 && shM < 0) break;
+    if (shS >= shM) fS = fit(sc.SL, 2, "- 매출 : "); else fM = fit(sc.ML, 2, "- CM : ");
+    spare = (hasMemo ? 4 : 5) - (fS.P.length + mid.length + fM.P.length);
   }
-  ln("CM", "mm", m.dM, 0.51, r => fD(r.mm));
-  return n._au = L;
+  n._auM = hasMemo;
+  return n._au = [...fS.P, ...mid, ...fM.P];
 }
+const RPT_CELLW_AU = 95;   // 증감분석 칸 (폭 44) 8pt 2줄 ≈ 95
 /* 율 기여도 (%p, 상위 P 기준) = 율효과 + 믹스효과 = (27 금액/P 27 매출 − 26 금액/P 26 매출) − (27 비중 − 26 비중) × P 26 율
    → 평균보다 율 높은 품목 비중↑ = +, 낮은 품목 비중↑ = − · 하위 합 = P Δ율 (k = "C" 비용 / "V" 원가) */
 const rptCK = (m, P, k) => { const e = 1e-9, d = (x, S) => Math.abs(S) > e ? x / S : 0, w0 = d(m.a.S, P.a.S), w1 = d(m.b.S, P.b.S), r0 = Math.abs(P.a.S) > e ? P.a[k] / P.a.S : 0;
