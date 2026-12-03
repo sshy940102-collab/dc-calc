@@ -2551,7 +2551,7 @@ function rptXlsx(onlyShown) {
         xCell(r, 4, nm, sty({ b, bg, h: "center" })),
         xCell(r, 5, a == null ? "" : a, sty({ b, bg, nf: isR ? "p" : "i" })),   // 금액 26·27 = 정수 표시 (사용자 2026-12-01), 증감만 소수 1자리
         xCell(r, 6, bb == null ? "" : bb, sty({ b, bg, nf: isR ? "p" : "i" })),
-        xCell(r, 7, d, sty({ b, bg, nf: isR ? "pp" : "dn", c: sgn(d != null && (k === "c" || k === "v") ? -d : d) })),
+        xCell(r, 7, d, sty({ b, bg, nf: isR ? "pp" : "di", c: sgn(d != null && (k === "c" || k === "v") ? -d : d, isR ? 0.05 : 0.5) })),   // 총매출·공헌이익 증감 = 정수 (사용자 2026-12-03, 보고용) · 셀 값은 원값 그대로
         xCell(r, 8, gr, sty({ b, bg, nf: "dp", h: typeof gr === "number" ? "general" : "center", c: sgn(gr, 0.0005) })),
         xCell(r, 9, ciX[j] == null ? "" : ciX[j], sty({ b, bg, nf: "pp", c: ciX[j] == null ? "" : sgn(-ciX[j]) })),
         xCell(r, 10, rptDgTxt(n), sty({ b, bg: DGBG[n.dg] || bg, h: "center", c: hide ? (DGBG[n.dg] || bg || "FFFFFF") : (n.dg === "G" ? "2E7D32" : DGBG[n.dg] ? "C00000" : "") })),
@@ -2575,11 +2575,11 @@ function rptXlsx(onlyShown) {
   X2.push(`<row r="1" ht="30" customHeight="1">${h2.map((h, i) => xCell(1, i, h, sty({ b: 1, c: "FFFFFF", bg: "1F3864", h: "center", w: 1 }))).join("")}</row>`);
   const pp = v => v == null || !isFinite(v) ? null : v * 100, r1v = v => v == null || !isFinite(v) ? null : v;   // 엑셀엔 원값 그대로 (표시만 소수 1자리) → 합계가 정확히 맞음
   const one = (Ls, i) => { if (i < 0 || !Ls.length) return ""; const v = Ls[0].d[i]; return Ls.every(L => L.d[i] === v) ? v : ""; };
-  const line2 = (n, Ls, step, m, bg, top) => { r2++; const kb = rptBase(n), st = (nf, v) => sty({ bg, nf, bd: top ? "h" : undefined, c: nf === "dn" || nf === "pp" || nf === "dp" ? (v == null || Math.abs(v) < (nf === "dp" ? 0.0005 : 0.05) ? "" : v < 0 ? "C00000" : "2E7D32") : "" });
+  const line2 = (n, Ls, step, m, bg, top) => { r2++; const kb = rptBase(n), st = (nf, v) => sty({ bg, nf, bd: top ? "h" : undefined, c: nf === "dn" || nf === "di" || nf === "pp" || nf === "dp" ? (v == null || Math.abs(v) < (nf === "dp" ? 0.0005 : nf === "di" ? 0.5 : 0.05) ? "" : v < 0 ? "C00000" : "2E7D32") : "" });
     const gr = m.st === "N" ? "신규" : m.st === "X" ? "종료" : m.gS;
-    const vals = [[one(Ls, I.b), "t"], [one(Ls, I.t), "t"], [one(Ls, I.c), "t"], [one(Ls, I.big), "t"], [one(Ls, I.sm), "t"], [one(Ls, I.se), "t"], [step === "SKU" ? one(Ls, I.sku) : "", "t"], [step, "t"], [step === "SKU" ? (m.st === "N" ? "IN" : m.st === "X" ? "OUT" : "유지") : "", "t"], [rptDgTxt(n), "t"], [r1v(m.a.S), "i"], [r1v(m.b.S), "i"], [r1v(m.dS), "dn"], [gr, "dp"],
+    const vals = [[one(Ls, I.b), "t"], [one(Ls, I.t), "t"], [one(Ls, I.c), "t"], [one(Ls, I.big), "t"], [one(Ls, I.sm), "t"], [one(Ls, I.se), "t"], [step === "SKU" ? one(Ls, I.sku) : "", "t"], [step, "t"], [step === "SKU" ? (m.st === "N" ? "IN" : m.st === "X" ? "OUT" : "유지") : "", "t"], [rptDgTxt(n), "t"], [r1v(m.a.S), "i"], [r1v(m.b.S), "i"], [r1v(m.dS), "di"], [gr, "dp"],
       [m.c0, "p"], [m.c1, "p"], [pp(m.dc), "pp"], [pp(rptCK(m, kb, "C")), "pp"], ...(sp ? [[pp(m.dq), "pp"], [pp(m.dj), "pp"], [pp(m.dp), "pp"]] : dp ? [[pp(m.dd), "pp"], [pp(m.dp), "pp"]] : []),
-      [m.v0, "p"], [m.v1, "p"], [pp(m.dv), "pp"], [pp(rptCK(m, kb, "V")), "pp"], [r1v(m.a.M), "i"], [r1v(m.b.M), "i"], [r1v(m.dM), "dn"], [m.m0, "p"], [m.m1, "p"], [pp(m.dm), "pp"], [m.st ? null : r1v(m.eS), "dn"], [m.st ? null : r1v(m.eC), "dn"], [m.st ? null : r1v(m.eV), "dn"]];
+      [m.v0, "p"], [m.v1, "p"], [pp(m.dv), "pp"], [pp(rptCK(m, kb, "V")), "pp"], [r1v(m.a.M), "i"], [r1v(m.b.M), "i"], [r1v(m.dM), "di"], [m.m0, "p"], [m.m1, "p"], [pp(m.dm), "pp"], [m.st ? null : r1v(m.eS), "dn"], [m.st ? null : r1v(m.eC), "dn"], [m.st ? null : r1v(m.eV), "dn"]];
     X2.push(`<row r="${r2}">${vals.map(([v, nf], i) => xCell(r2, i, v, nf === "t" ? sty({ bg, h: "left", b: top ? 1 : 0, bd: top ? "h" : undefined }) : st(nf, typeof v === "number" ? v : null))).join("")}</row>`); };
   const byK = (x, y) => String(x.k).localeCompare(String(y.k), "ko", { numeric: true });
   const ch2 = rptChain(R).map(c => c[0]), BG2 = ["F4F6FA", "FAFBFD"];
