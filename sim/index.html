@@ -196,6 +196,7 @@ footer{text-align:center;color:var(--sub);font-size:11px;padding:20px}
         <div id="cHBox" style="display:none;margin-top:8px;padding:10px;border:1px solid #b8c9e8;border-radius:8px;background:#f6f9fe;font-size:12px;max-height:280px;overflow:auto"></div>
         <div class="muted" id="cMsg" style="font-size:11.5px;margin-top:4px">기준 시트 · 로우 · 보관함 · 수정값을 비밀번호로 암호화해 비공개 저장소에 보관 → 기록을 지워도, 다른 PC에서도 ☁ 불러오기로 복원</div>
       </div>
+      <div id="condBar" style="font-size:11.5px;margin-top:8px;padding:6px 8px;border-radius:6px;background:#f6f9fe;border:1px solid #dde6f5;line-height:1.9"></div>
       <div class="muted" id="restoreMsg" style="font-size:11.5px;margin-top:6px"></div>
     </section>
     <section class="card">
@@ -2602,7 +2603,7 @@ function arcRender() {
     const s = ARC[y]; const t = total(s.rows.filter(r => ch === "전체" || r.ch === ch));
     const on = ST.res && ST.res.archived === y;
     return `<tr${on ? ' style="background:#eef3fb"' : ""}><td><b>${esc(y)}</b></td><td class="muted">${esc(s.savedAt)}</td>${cols.map(([k]) => `<td class="n${t[k] < 0 ? " neg" : ""}">${fmt(t[k] / 1e6, 1)}</td>`).join("")}<td class="n">${pct(t.dcR)}</td><td class="n"><b>${pct(t.cmR)}</b></td>
-      <td><button type="button" class="sec" data-av="${esc(y)}" style="padding:3px 10px">보기</button> <button type="button" class="sec" data-ad="${esc(y)}" style="padding:3px 10px">삭제</button></td></tr>`;
+      <td><button type="button" class="sec" data-av="${esc(y)}" style="padding:3px 10px">보기</button> ${CONDM[y] ? `<button type="button" class="sec" data-cload="${esc(y)}" style="padding:3px 10px" title="${esc(CONDM[y].savedAt)} 저장">조건 불러오기</button>` : `<span class="muted" style="font-size:11px" title="이 달 기준 시트는 저장 안 됨">조건 없음</span>`} <button type="button" class="sec" data-ad="${esc(y)}" style="padding:3px 10px">삭제</button></td></tr>`;
   }).join("");
   $("#arcList").innerHTML = `<div class="tw" style="max-height:300px"><table><thead><tr><th>월</th><th>저장시각</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}<th>DC율</th><th>CM율</th><th></th></tr></thead><tbody>${rowsH}</tbody></table></div><div class="help" style="margin-top:4px">단위 백만원 · 율은 총매출 대비 · 채널 선택은 이 표에만 적용</div>`;
   $("#arcList").querySelectorAll("[data-av]").forEach(b => b.onclick = () => { const s = ARC[b.dataset.av]; ST.view = s.ym; ST.res = snapRes(s); render(); arcRender(); setStage(2); });
@@ -2675,10 +2676,46 @@ $("#arcSave").onclick = async () => {
   }
   ARC[ym] = nw;
   const ok = await DB.set("archive", ARC);
+  await condSave(ym, true);   // 그 달 기준 시트(거래조건 등)도 같이 보관
   try { if (navigator.storage && navigator.storage.persist) await navigator.storage.persist(); } catch (e) { }
   arcRender();
   alert(ok ? `${ym} 저장 완료 ✅\n안전하게 보관하려면 「📤 백업 복사」 → 클라우독 엑셀 A1에 붙여넣어 저장해 두세요.` : "⚠ 저장 실패 (브라우저 저장소 사용 불가)");
 };
+/* ================= 월별 기준 시트(조건) 보관: condm[ym] = { savedAt, refSrc, pt{rate,cost,prod,base} } ================= */
+let CONDM = {};
+const REF_KEYS = () => PS.filter(isRefP).map(p => p.k);
+const nowStr = () => { const d = new Date(), p2 = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
+async function condSave(ym, quiet) {
+  const refSrc = await DB.get("refSrc"), pt = {}; REF_KEYS().forEach(k => { if (PT[k]) pt[k] = PT[k]; });
+  if (!Object.keys(pt).length && !(refSrc && refSrc.type === "file")) { if (!quiet) alert("저장할 기준 시트가 없어요"); return false; }
+  CONDM[ym] = { savedAt: nowStr(), refSrc: refSrc && refSrc.type === "file" ? refSrc : { type: "paste" }, pt };
+  await DB.set("condm", CONDM); ls.set("dc_condFrom", ym); condBar(); arcRender();
+  if (!quiet) alert(`${ym} 조건(기준 시트) 저장 완료 ✅`);
+  return true;
+}
+async function condLoad(ym) {
+  const c = CONDM[ym]; if (!c) return;
+  if (!confirm(`${ym} 조건(${c.savedAt} 저장)으로 기준 시트를 바꿀까요?\n(지금 기준 시트는 덮어써져요. 필요하면 먼저 「📑 현재 조건 저장」)`)) return;
+  REF_KEYS().forEach(k => { PT[k] = c.pt[k] || ""; try { if (PT[k]) localStorage.setItem("dc_p_" + k, PT[k]); else localStorage.removeItem("dc_p_" + k); } catch (e) { } });
+  await DB.set("pt", { ...PT }); await DB.set("refSrc", c.refSrc || { type: "paste" });
+  $("#pTxt").value = PT[pCur]; pTabs();
+  if (c.refSrc && c.refSrc.type === "file") loadRefWb(wbOf(c.refSrc.buf), c.refSrc.name); else applyPasteRef();
+  ls.set("dc_condFrom", ym); rebuildDays(); run(); condBar();
+}
+// 기준 파일 카드 아래: 지금 어느 달 조건인지 + 기준월 조건이 따로 있으면 안내
+function condBar() {
+  const el = $("#condBar"); if (!el) return;
+  const ym = $("#ym").value, from = ls.get("dc_condFrom") || "", has = !!CONDM[ym];
+  const yms = Object.keys(CONDM).sort();
+  el.innerHTML = `<b>현재 조건:</b> ${from ? esc(from) + " 기준" : "<span class=\"muted\">월 지정 안 됨</span>"}`
+    + (ym && has && from !== ym ? ` · <span style="color:#b45309">${esc(ym)} 조건이 따로 저장돼 있어요</span> <button type="button" class="sec" data-cload="${esc(ym)}" style="padding:2px 8px">${esc(ym)} 조건 불러오기</button>` : "")
+    + (ym && !has ? ` · <span class="muted">${esc(ym)} 조건은 아직 없음 → 지금 조건으로 계산 중 (고친 뒤 「📑 현재 조건 저장」 또는 보관함 저장 시 ${esc(ym)} 조건으로 남음)</span>` : "")
+    + ` <button type="button" class="sec" id="condSaveBtn" style="padding:2px 8px">📑 현재 조건 → ${esc(ym || "기준월")} 저장</button>`
+    + (yms.length ? ` <span class="muted">저장된 조건: ${yms.map(esc).join(", ")}</span>` : "");
+}
+document.addEventListener("click", e => { const t = e.target; if (!t) return; if (t.dataset && t.dataset.cload) condLoad(t.dataset.cload); if (t.id === "condSaveBtn") { const ym = $("#ym").value; if (!ym) { alert("기준월을 먼저 정해주세요"); return; } if (CONDM[ym] && !confirm(`${ym} 조건이 이미 있어요 (${CONDM[ym].savedAt}). 지금 기준 시트로 덮어쓸까요?`)) return; condSave(ym); } });
+DB.get("condm").then(c => { CONDM = c || {}; condBar(); arcRender(); });
+
 // 백업 = "DCCALC1:" + base64(gzip(JSON{archive, ref 붙여넣기 시트}))
 const b64 = { enc: u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }, dec: s => Uint8Array.from(atob(s), c => c.charCodeAt(0)) };
 const gz = async (u8, mode) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(mode === "c" ? new CompressionStream("gzip") : new DecompressionStream("gzip"))).arrayBuffer());
@@ -2759,7 +2796,7 @@ $("#btnForget").onclick = async () => {
 };
 
 /* ================= 전체 저장 파일 (브라우저 저장소 → .json 파일, 다른 PC·기록 삭제 대비) ================= */
-const SAVE_DB_KEYS = ["pt", "refSrc", "rawSrc", "archive", "fix"];
+const SAVE_DB_KEYS = ["pt", "refSrc", "rawSrc", "archive", "fix", "condm"];
 const u8ToB64 = u => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
 const b64ToU8 = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
 const saveEnc = v => v instanceof Uint8Array ? { __u8: u8ToB64(v) } : v instanceof ArrayBuffer ? { __u8: u8ToB64(new Uint8Array(v)) }
@@ -2873,7 +2910,7 @@ $("#cLoad").onclick = async () => {
     await snapPut(o); location.reload();
   } catch (e) { clMsg("❌ 불러오기 실패: " + e.message); }
 };
-$("#ym").oninput = () => { ls.set("dc_ym", $("#ym").value); run(); };
+$("#ym").oninput = () => { ls.set("dc_ym", $("#ym").value); run(); condBar(); };
 $("#defCh").oninput = () => { ls.set("dc_defCh", $("#defCh").value); if (ST.raw.length) { rawChips(); rebuildDays(); } run(); };
 (function init() {
   const d = new Date(); const pm = new Date(d.getFullYear(), d.getMonth() - (d.getDate() <= 10 ? 1 : 0), 1);
