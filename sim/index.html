@@ -183,6 +183,7 @@ footer{text-align:center;color:var(--sub);font-size:11px;padding:20px}
       <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line,#ccc)">
         <button type="button" id="cSave" style="padding:6px 12px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;cursor:pointer;font-size:12.5px">☁ 온라인 저장</button>
         <button type="button" id="cLoad" style="padding:6px 12px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;cursor:pointer;font-size:12.5px">☁ 불러오기</button>
+        <button type="button" id="cHist" style="padding:6px 10px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;cursor:pointer;font-size:12px">📜 저장 이력</button>
         <button type="button" id="cSet" style="padding:6px 10px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:var(--sub);cursor:pointer;font-size:12px">⚙ 연결 설정</button>
         <div id="cBox" style="display:none;margin-top:8px;padding:10px;border:1px solid #b8c9e8;border-radius:8px;background:#f6f9fe;font-size:12px">
           <label class="f">접속 키 (GitHub 토큰)<input type="password" id="cTok" autocomplete="off" style="width:100%"></label>
@@ -191,6 +192,7 @@ footer{text-align:center;color:var(--sub);font-size:11px;padding:20px}
           <div class="row" style="margin-top:6px"><button type="button" id="cOk">저장하고 닫기</button><button type="button" class="sec" id="cMk">🔐 키 묶음 만들기</button><button type="button" class="sec" id="cX">닫기</button></div>
           <div id="cKb" style="display:none;margin-top:6px"><textarea id="cKbT" readonly spellcheck="false" style="height:60px;width:100%;font-size:11px"></textarea></div>
         </div>
+        <div id="cHBox" style="display:none;margin-top:8px;padding:10px;border:1px solid #b8c9e8;border-radius:8px;background:#f6f9fe;font-size:12px;max-height:280px;overflow:auto"></div>
         <div class="muted" id="cMsg" style="font-size:11.5px;margin-top:4px">기준 시트 · 로우 · 보관함 · 수정값을 비밀번호로 암호화해 비공개 저장소에 보관 → 기록을 지워도, 다른 PC에서도 ☁ 불러오기로 복원</div>
       </div>
       <div class="muted" id="restoreMsg" style="font-size:11.5px;margin-top:6px"></div>
@@ -2802,6 +2804,13 @@ async function clDecrypt(txt, pw) {
   return JSON.parse(td.decode(p));
 }
 const clApi = async (accept, init = {}) => fetch(`https://api.github.com/repos/${CL.repo}/contents/${CL.path}`, { cache: "no-store", ...init, headers: { Authorization: "Bearer " + await clTok(), Accept: accept, "X-GitHub-Api-Version": "2022-11-28", ...(init.headers || {}) } });
+// 저장 이력: save.enc.json 을 바꾼 커밋 목록 → 원하는 시점 내용 불러오기
+const ghGet = async (url, accept) => fetch("https://api.github.com/repos/" + CL.repo + url, { cache: "no-store", headers: { Authorization: "Bearer " + await clTok(), Accept: accept, "X-GitHub-Api-Version": "2022-11-28" } });
+async function clLoadText(txt, label) {
+  const o = await clDecrypt(txt, clPw());
+  if (!confirm(`${label}\n(${new Date(o.saved).toLocaleString("ko-KR")} 저장분)\n\n지금 이 PC에 있는 입력·보관함을 이 저장본으로 바꿀까요?\n(온라인 최신본은 그대로. 이걸 최신으로 하려면 불러온 뒤 ☁ 온라인 저장)`)) { clMsg(""); return; }
+  await snapPut(o); location.reload();
+}
 const clErr = async r => { if (r.status === 401) return "접속 키가 틀렸거나 만료됐어요 (⚙ 연결 설정)"; if (r.status === 403) return "접속 키 권한이 부족해요 (dc-calc-data 저장소 Contents 읽기·쓰기 필요)"; let m = ""; try { m = (await r.json()).message || ""; } catch (x) { } return `GitHub 응답 ${r.status} ${m}`; };
 const clMsg = t => { $("#cMsg").textContent = t; };
 const clReady = async () => { if (clPw() && await clTok()) return true; $("#cBox").style.display = ""; clMsg(clPw() && CL.keyBlob && !ls.get("dcc_tok") ? "비밀번호가 맞지 않아요 (⚙ 연결 설정)" : CL.keyBlob ? "먼저 비밀번호를 넣어주세요" : "먼저 접속 키와 비밀번호를 넣어주세요"); return false; };
@@ -2826,6 +2835,30 @@ $("#cSave").onclick = async () => {
     clMsg(`✅ 온라인 저장 완료 ${new Date(snap.saved).toLocaleString("ko-KR")} · ${Math.round(body.length / 1024)}KB 암호화`);
   } catch (e) { clMsg("❌ 저장 실패: " + e.message); }
 };
+$("#cHist").onclick = async () => {
+  const box = $("#cHBox"); if (box.style.display === "") { box.style.display = "none"; return; }
+  if (!await clReady()) return;
+  try {
+    clMsg("📜 이력 불러오는 중…");
+    const r = await ghGet(`/commits?path=${encodeURIComponent(CL.path)}&per_page=50`, "application/vnd.github+json"); if (!r.ok) throw new Error(await clErr(r));
+    // 최신부터 거슬러 올라가다 파일 삭제 커밋(초기화·테스트 정리)을 만나면 거기까지만 (그 전 저장본은 다른 비밀번호일 수 있음)
+    const items = []; for (const c of await r.json()) { if (/삭제|delete/i.test(c.commit.message)) break; items.push(c); }
+    box.innerHTML = items.length ? `<div style="margin-bottom:6px"><b>저장 이력</b> <span class="muted">(최근 ${items.length}개, 위가 최신)</span> <button type="button" class="sec" id="cHX" style="float:right;padding:2px 8px">닫기</button></div>`
+      + items.map((c, i) => `<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-top:1px solid #dde6f5"><span style="min-width:170px">${esc(new Date(c.commit.author.date).toLocaleString("ko-KR"))}</span>${i === 0 ? `<span class="muted">← 현재 최신</span>` : ""}<button type="button" class="sec" data-csha="${esc(c.sha)}" data-clbl="${esc(new Date(c.commit.author.date).toLocaleString("ko-KR"))}" style="margin-left:auto;padding:2px 10px">이 시점으로 불러오기</button></div>`).join("")
+      : "아직 저장 이력이 없어요";
+    box.style.display = ""; clMsg("");
+  } catch (e) { clMsg("❌ 이력 실패: " + e.message); }
+};
+document.addEventListener("click", async e => {
+  const t = e.target; if (!t || !t.dataset) return;
+  if (t.id === "cHX") { $("#cHBox").style.display = "none"; return; }
+  if (!t.dataset.csha) return;
+  try {
+    clMsg("☁ 그 시점 저장본 불러오는 중…");
+    const r = await ghGet(`/contents/${CL.path}?ref=${t.dataset.csha}`, "application/vnd.github.raw+json"); if (!r.ok) throw new Error(await clErr(r));
+    await clLoadText(await r.text(), t.dataset.clbl + " 저장본");
+  } catch (x) { clMsg("❌ 불러오기 실패: " + x.message); }
+});
 $("#cLoad").onclick = async () => {
   if (!await clReady()) return;
   try {
