@@ -425,12 +425,46 @@ function parseRef(wb) {
 }
 
 /* ================= 로우 파싱 ================= */
+// 머리글 행 종류: "edi" = 제품코드 + 매입금액/EDI수량/전환수량 · "bill" = SAP 대금청구 양식(다이소·서원유통 상온: 대금청구일·제품·공급가액)
+const rawHeadType = r => !r ? null
+  : r.some(v => norm(v) === "제품코드") && r.some(v => ["매입금액", "EDI수량", "전환수량"].includes(norm(v))) ? "edi"
+  : r.some(v => norm(v) === "대금청구일") && r.some(v => norm(v) === "제품") && r.some(v => norm(v) === "공급가액") ? "bill" : null;
+// 한 칸에 양식이 다른 로우를 이어 붙여도 됨: 머리글 행마다 구역을 나눠 각각 읽음
 function parseRaw(wb, fname) {
   const sn = findSheet(wb, s => s.replace(/\s/g, "").toLowerCase().includes("raw")) || wb.SheetNames[0];
   const g = grid(wb.Sheets[sn]);
-  let hr = -1;
-  for (let i = 0; i < Math.min(g.length, 15); i++) { const r = g[i]; if (r && r.some(v => norm(v) === "제품코드") && r.some(v => ["매입금액", "EDI수량", "전환수량"].includes(norm(v)))) { hr = i; break; } }
-  if (hr < 0) throw new Error(`[${fname}] 머리글 행을 못 찾았어요 (제품코드 + 매입금액/EDI수량 필요)`);
+  const heads = []; g.forEach((r, i) => { if (rawHeadType(r)) heads.push(i); });
+  if (heads.length <= 1) return parseRawBlock(g, fname);
+  const out = [];
+  heads.forEach((h, k) => {
+    let end = k + 1 < heads.length ? heads[k + 1] : g.length;
+    // 다음 머리글 바로 위 3줄 안의 제품코드 없는 줄(구역 표시 "RAW/함수"·합계 줄 등)은 다음 구역 머리 장식이라 버림
+    const typ = rawHeadType(g[h]), H = g[h].map(norm), ci = H.indexOf(typ === "bill" ? "제품" : "제품코드");
+    for (let n = 0; n < 3 && end - 1 > h && k + 1 < heads.length && !/\d/.test(code(g[end - 1]?.[ci])); n++) end--;
+    out.push(...parseRawBlock(g.slice(h, end), fname));
+  });
+  return out;
+}
+function parseRawBlock(g, fname) {
+  let hr = -1, bill = false;   // bill = SAP 대금청구 양식: 대금청구일 · 제품 · 수량 · 공급가액
+  for (let i = 0; i < Math.min(g.length, 15); i++) { const t = rawHeadType(g[i]); if (t) { hr = i; bill = t === "bill"; break; } }
+  if (hr < 0) throw new Error(`[${fname}] 머리글 행을 못 찾았어요 (제품코드 + 매입금액/EDI수량, 또는 대금청구일 + 제품 + 공급가액 필요)`);
+  if (bill) {
+    // 일자 = 대금청구일, 제품코드 = 제품, 수량 = 수량(EA, 기준정보 단위), 매입금액 = 공급가액(부가세 제외). 환산수량·총매출 등 계산 열은 안 씀
+    const Hb = g[hr].map(norm), at = n => Hb.indexOf(norm(n));
+    const bx = { ch: at("채널"), day: at("대금청구일"), code: at("제품"), name: at("제품명"), qty: at("수량"), amt: at("공급가액"), ty: at("대금청구유형"), tyn: at("대금청구유형명") };
+    const out = [];
+    for (let i = hr + 1; i < g.length; i++) {
+      const r = g[i]; if (!r) continue;
+      const get = k => bx[k] >= 0 ? r[bx[k]] : null;
+      const cd = code(get("code")); if (!cd) { if (r.some(v => v != null && v !== "")) { RAW_SKIP.n++; RAW_SKIP.amt += num(get("amt")) || 0; RAW_SKIP.rows.push({ H: g[hr], r, file: fname }); } continue; }
+      const q = num(get("qty")) ?? 0, a = num(get("amt")) ?? 0, dt = parseDate(get("day"));
+      out.push({ ch: get("ch") != null ? canonCh(get("ch")) : "", day: dt.d, ym: dt.ym, dayRaw: dt.txt,
+        edi: get("tyn") ?? "", bar: "", ediName: "", ty: get("ty"), tyn: "", catn: null,
+        code: cd, name: get("name"), ediq: q, qty: q, amt: a, file: fname, bill: true });
+    }
+    return out;
+  }
   const H = g[hr].map(norm);
   const idx = name => H.indexOf(norm(name));
   const all = name => H.reduce((a, v, i) => (v === norm(name) ? a.concat(i) : a), []);
@@ -526,8 +560,9 @@ function autoYm() {
 
 /* ================= 계산 ================= */
 const isNH = ch => norm(ch).includes("농협");   // 농협 전용 규칙 대상 채널
-const CVS_CH = new Set(["E1.CU", "E2.GS", "E3.세븐", "E4.이마트24"].map(norm));
-const isCVS = ch => CVS_CH.has(norm(canonCh(ch)));   // 편의점: 물류비 전 행 적용
+// 물류비 전 행 적용 채널: 편의점 + 다이소(2026-12-09 사용자: 실매출 × 물류비율 전 행)
+const CVS_CH = new Set(["E1.CU", "E2.GS", "E3.세븐", "E4.이마트24", "D12.다이소"].map(norm));
+const isCVS = ch => CVS_CH.has(norm(canonCh(ch)));   // 물류비 전 행 적용
 function compute() {
   const ref = ST.ref, raw = ST.raw;
   if (!ref || !raw.length) return null;
@@ -608,7 +643,8 @@ function compute() {
     // 엑셀 IFERROR(XLOOKUP(V…),XLOOKUP(M…)) 그대로: 판관비분류 행이 '없을 때만' 카테고리명으로 (율 0인 행이 있으면 0 그대로)
     if (r.nh) { const has = k => ref.rate.some(x => x.key === k && chOk(x, r.ch)); const k1 = pc + norm(K.log), k2 = norm(r.catn) + norm(K.log); r.log = (has(k1) ? rateOf(ref.rate, r.ch, k1) : r.catn ? rateOf(ref.rate, r.ch, k2) : 0) * r.amt * r.taxF; }
     // 편의점(CU·GS25·세븐·이마트24): 전환유형 상관없이 전 행 × 판관비분류 물류비율 (카테고리명 대체·×1.1 없음, 못 찾으면 0) — 엑셀 원본 수식 그대로
-    else if (r.cvs) r.log = rateOf(ref.rate, r.ch, pc + norm(K.log)) * r.amt;
+    // 대금청구 양식(다이소·서원유통 상온) 행도 전환유형이 없어 전 행 × 물류비율 (2026-12-11 서원유통 추가)
+    else if (r.cvs || r.bill) r.log = rateOf(ref.rate, r.ch, pc + norm(K.log)) * r.amt;
     else r.log = norm(r.tyn) === norm("직납-전환대상아님") ? rateOf(ref.rate, r.ch, pc + norm(K.log)) * r.amt : 0;
     r.fee = norm(r.tyn) === norm("도매위탁전환대상") ? rateOf(ref.rate, r.ch, pc + norm(K.fee)) * r.amt : 0;
     r.pDist = amtOf(ref.dist, r.ch, pc + norm(K.pDist)) * r.catP;
@@ -2223,7 +2259,7 @@ function zeroCheck(rows) {
     let a = m.get(k); if (!a) { a = { ch: r.ch, j: r.jCls, p: r.pCls, amt: 0, jTot: 0, pd: 0, fee: 0, log: 0, hasA: false, hasZ: false }; m.set(k, a); }
     a.amt += r.amt; a.jTot += r.jTot; a.pd += r.pDist + r.pSku; a.fee += r.fee; a.log += r.log;
     if (norm(r.tyn) === norm("도매위탁전환대상")) a.hasA = true;
-    if (norm(r.tyn) === norm("직납-전환대상아님") || r.nh) a.hasZ = true;
+    if (norm(r.tyn) === norm("직납-전환대상아님") || r.nh || r.cvs) a.hasZ = true;
   }
   const all = [...m.values()];
   all.forEach(a => { a.z = { j: a.jTot === 0, p: a.pd === 0, fee: a.hasA && a.fee === 0, log: a.hasZ && a.log === 0 }; a.any = Object.values(a.z).some(Boolean); });
