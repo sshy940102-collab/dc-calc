@@ -2156,6 +2156,57 @@ function fixSlot(it) {   // 점검 항목 → ST.fix 저장 위치
   if (it.type === "cost") return F.cost[ck] ??= {};
   return F.prod[it.code] ??= {};
 }
+// ✏️ 수기 보완값 → 📚 마스터 시트(기준정보·제품분류·비용배부분류)로 옮기기. 같은 코드(+채널) 줄이 있으면 빈칸만 채우고, 없으면 맨 아래 줄 추가
+// (기존 줄이 있는데 새 줄을 붙이면 계산기는 첫 줄만 써서 반영이 안 되므로 채우기 우선)
+function fxSheetMap(k, g) {
+  for (let i = 0; i < Math.min(g.length, 10); i++) {
+    const h = (g[i] || []).map(norm), f = re => h.findIndex(v => re.test(v)), nm = f(/^(제품명|품명|SKU명|name|제품)$/i), ch = f(/^채널$/);
+    if (k === "base") { const cd = f(/^(제품CODE|제품코드|제품번호|자재|자재코드|자재번호)$/i), out = f(/출고가|공장도가/), vc = f(/변동/), tr = f(/운송비|물류비/); if (cd >= 0 && out >= 0 && vc >= 0 && tr >= 0) return { hr: i, ch, cd, nm, out, vc, tr, tax: f(/^(면과세|면과|과세구분|과면세|면세구분)$/) }; }
+    if (k === "prod") { const cd = f(/^(제품번호|제품코드|제품CODE)$/i), big = f(/대카테고리|대분류/), small = f(/소카테고리|소분류/), evt = f(/세분류|세카테고리|세부분류|행사분류/); if (cd >= 0 && big >= 0 && small >= 0 && evt >= 0 && Math.abs(evt - small) <= 3) return { hr: i, cd, nm, big, small, evt, tax: f(/면과세|과세구분/) }; }
+    if (k === "cost") { const cd = f(/^(제품코드|제품번호|제품CODE)$/i), j = f(/장려금.*(분배|분류)/), p = f(/(판매비|판관비).*(분배|분류)/); if (cd >= 0 && j >= 0 && p >= 0) return { hr: i, ch, cd, nm, j, p }; }
+  }
+  return null;
+}
+async function fxToMaster(list) {   // list = [[그룹(base|prod|cost), 키], …]
+  const R = ST.res, first = new Map(); if (R) R.rows.forEach(r => { if (!first.has(r.code)) first.set(r.code, r); });
+  const chDisp = c => (R && R.chs.find(x => norm(x) === c)) || c;
+  const G = {}, M = {}, done = [], skip = [], cleaned = [];
+  const grid = k => { if (!G[k]) { G[k] = mstGrid(k); M[k] = G[k].length ? fxSheetMap(k, G[k]) : null; } return G[k]; };
+  for (const [grp, key] of list) {
+    const v = ST.fix[grp] && ST.fix[grp][key]; if (!v) continue;
+    const [chP, cd0] = grp === "prod" ? ["*", key] : key.split("|"), cd = code(cd0), nm = (first.get(cd) || {}).name ?? "";
+    // 옮길 값: 열 이름 → 값
+    let k = grp, vals = {};
+    if (grp === "base") vals = { out: v.out, vc: v.vc, tr: v.tr };
+    else if (grp === "cost") vals = { j: v.j, p: v.p };
+    else vals = { big: v.big, small: v.small, evt: v.evt, tax: v.tax };
+    Object.keys(vals).forEach(f => { if (vals[f] == null || String(vals[f]).trim() === "") delete vals[f]; });
+    if (!Object.keys(vals).length) continue;
+    const g = grid(k), mp = M[k];
+    if (!g.length || !mp) { skip.push(`${cd} (${{ base: "기준정보", prod: "제품분류", cost: "비용배부분류" }[k]} 시트 ${g.length ? "머리글 못 찾음" : "비어 있음"})`); continue; }
+    if (grp === "prod" && vals.tax != null && mp.tax < 0) { skip.push(`${cd} 면과세 (제품분류에 면과세 열 없음 → 보완값으로 유지)`); delete vals.tax; if (!Object.keys(vals).length) continue; }
+    const chN = chP === "*" ? "" : chP, useCh = chN && mp.ch >= 0;
+    // 같은 코드(+채널) 줄 찾기: 채널 열이 있으면 채널까지 같아야 (공통 = 채널 빈칸)
+    let ri = -1; for (let i = mp.hr + 1; i < g.length; i++) { const r = g[i] || []; if (code(r[mp.cd]) !== cd) continue; if (mp.ch >= 0) { const rc = norm(canonCh(r[mp.ch] ?? "")); if (useCh ? !(rc === chN || chKey(rc) === chKey(chN)) : rc !== "") continue; } ri = i; break; }
+    const isNew = ri < 0; if (isNew) { g.push([]); ri = g.length - 1; }
+    const row = g[ri], set = (c, x) => { if (c < 0) return false; while (row.length <= c) row.push(""); if (!isNew && String(row[c] ?? "").trim() !== "" && !/^#/.test(String(row[c]).trim()) && String(row[c]).trim() !== "-") return false; row[c] = String(x); return true; };
+    if (isNew) { set(mp.cd, cd); if (useCh) set(mp.ch, chDisp(chN)); if (nm) set(mp.nm, nm); }
+    // 시트에 이미 값이 있는 칸 = 계산은 시트 값이 우선이라 보완값은 안 쓰이는 중 → 시트는 그대로, 보완값만 정리
+    const put = [], have = []; for (const [f, x] of Object.entries(vals)) if (set(mp[f], x)) put.push(`${f}=${x}`); else if (mp[f] >= 0) { have.push(f); cleaned.push({ cd, f, sheet: String(row[mp[f]]).trim(), fx: x }); }
+    if (!put.length && !have.length) continue;
+    const left = { ...v }; for (const p of put) delete left[p.split("=")[0]]; for (const x of have) delete left[x];
+    if (Object.keys(left).filter(x => left[x] != null && String(left[x]).trim() !== "").length) ST.fix[grp][key] = left; else delete ST.fix[grp][key];
+    if (put.length) done.push({ k, lbl: `${useCh ? chDisp(chN) + " · " : chN ? "" : "공통 · "}${cd} ${nm}`.trim(), how: isNew ? `${ri + 1}행 추가` : `${ri + 1}행 빈칸 채움`, vals: put.join(", ") });
+  }
+  for (const k of Object.keys(G)) if (done.some(d => d.k === k)) { PT[k] = toTSV(G[k]); await mstPersist(k); }
+  done.forEach(d => mstLog(d.k, "점검에서 추가", d.lbl, d.how, "", d.vals));
+  await DB.set("fix", ST.fix);
+  if (done.length) { applyPasteRef(); rebuildDays(); }
+  run(); try { mstRender(); } catch (e) { }
+  const cDiff = cleaned.filter(c => { const a = pVal(c.sheet), b = typeof c.fx === "number" ? c.fx : pVal(String(c.fx)); return typeof a === "number" && typeof b === "number" ? Math.abs(a - b) > 1e-9 : String(a) !== String(b); });
+  if (cleaned.length) mstLog("base", "보완값 정리", `${cleaned.length}칸 (시트에 이미 값 있음)`, "", cDiff.slice(0, 30).map(c => `${c.cd} ${c.f} 보완 ${c.fx}/시트 ${c.sheet}`).join("; "), "시트 값 유지");
+  alert(`${done.length ? `📚 마스터에 ${done.length}건 반영 ✅\n${done.slice(0, 15).map(d => `· ${d.lbl}: ${d.how} (${d.vals})`).join("\n")}${done.length > 15 ? `\n… 외 ${done.length - 15}건` : ""}\n\n💾 보관함 저장하면 그 달 조건에 들어가요` : "새로 반영할 게 없어요"}${cleaned.length ? `\n\n🧹 시트에 이미 값이 있어 보완값만 정리 ${cleaned.length}칸 (계산엔 원래 시트 값이 쓰이던 거라 숫자 변화 없음)${cDiff.length ? ` · 그중 값이 달랐던 ${cDiff.length}칸:\n${cDiff.slice(0, 8).map(c => `  ${c.cd} ${c.f}: 보완 ${c.fx} / 시트 ${c.sheet}`).join("\n")}` : ""}` : ""}${skip.length ? `\n\n⚠ 못 옮긴 것 ${skip.length}건\n${skip.slice(0, 10).join("\n")}` : ""}`);
+}
 function renderFix() {
   const R = ST.res, el = $("#fix");
   if (!R || R.archived || !R.W.items) { $("#stg4s").innerHTML = ""; el.innerHTML = `<div class="card empty">${R && R.archived ? "보관함 보기 중에는 점검할 수 없어요 (현재 데이터로 돌아가면 보여요)" : "1단계에서 기준·매입 로우를 넣으면 빠진 기준정보가 여기 모여요."}</div>`; return; }
@@ -2198,13 +2249,15 @@ function renderFix() {
     ...Object.entries(F.cost).map(([k, v]) => { const [ch, c] = k.split("|"); return [k, "비용배부분류", ch, c, nm(c), `장려금 ${v.j ?? "-"} · 판관비 ${v.p ?? "-"}`, "cost"]; }),
     ...Object.entries(F.prod).map(([c, v]) => [c, "제품분류", "공통", c, nm(c), [v.big, v.small, v.evt, v.tax].filter(Boolean).join(" → "), "prod"])
   ].filter(d => d[5]);
-  if (done.length) h += `<h3>✏️ 수기 보완한 값 ${done.length}건 <span class="muted" style="font-weight:400;font-size:12px">이 PC에 저장 · 원본 엑셀에도 넣어두세요</span></h3><div class="tw" style="max-height:300px"><table><thead><tr><th>시트</th><th>채널</th><th>제품코드</th><th>제품명</th><th>값</th><th></th></tr></thead><tbody>${done.map(d => `<tr class="done"><td>${d[1]}</td><td>${esc(d[2])}</td><td>${esc(d[3])}</td><td>${esc(d[4])}</td><td>${esc(d[5])}</td><td><button type="button" class="sec" data-undo="${d[6]}|${esc(d[0])}" style="padding:3px 10px">삭제</button></td></tr>`).join("")}</tbody></table></div>`;
+  if (done.length) h += `<h3>✏️ 수기 보완한 값 ${done.length}건 <span class="muted" style="font-weight:400;font-size:12px">아직 마스터 시트 밖(보완값) · 「📚 마스터에 추가」하면 기준 시트로 들어가서 월별 조건으로 관리</span> <button type="button" id="fxMstAll" style="padding:3px 10px;margin-left:6px">📚 전체 마스터에 추가</button></h3><div class="tw" style="max-height:300px"><table><thead><tr><th>시트</th><th>채널</th><th>제품코드</th><th>제품명</th><th>값</th><th></th></tr></thead><tbody>${done.map(d => `<tr class="done"><td>${d[1]}</td><td>${esc(d[2])}</td><td>${esc(d[3])}</td><td>${esc(d[4])}</td><td>${esc(d[5])}</td><td style="white-space:nowrap"><button type="button" class="sec" data-fxm="${d[6]}|${esc(d[0])}" style="padding:3px 10px">📚 추가</button> <button type="button" class="sec" data-undo="${d[6]}|${esc(d[0])}" style="padding:3px 10px">삭제</button></td></tr>`).join("")}</tbody></table></div>`;
   if (ps.length) h += `<details style="margin-top:12px"><summary class="muted" style="cursor:pointer">⏭ 패스한 항목 ${ps.length}건 (경고에서 제외됨)</summary><div class="tw" style="max-height:300px;margin-top:6px"><table><thead><tr><th>항목</th><th>채널</th><th>제품코드</th><th>제품명</th><th>매입금액</th><th></th></tr></thead><tbody>${ps.map(it => `<tr class="ps"><td>${FXT[it.type].t}</td><td>${esc(it.ch === "*" ? "전체" : it.ch)}</td><td>${esc(it.code)}</td><td>${esc(it.name ?? "")}</td><td class="n">${fmt(it.amt)}</td><td><button type="button" class="sec" data-unpass="${esc(it.key)}" style="padding:3px 10px">되돌리기</button></td></tr>`).join("")}</tbody></table></div></details>`;
   el.innerHTML = h + `</div>`;
   // 패스 누를 때 다른 줄에 입력해 둔(아직 적용 안 한) 값도 같이 저장 → 재계산 때 입력값 날아가지 않게
   el.querySelectorAll("[data-pass]").forEach(b => b.onclick = () => { collect(b.dataset.pass); ST.fix.pass[b.dataset.pass] = 1; saveFix(); });
   el.querySelectorAll("[data-unpass]").forEach(b => b.onclick = () => { delete ST.fix.pass[b.dataset.unpass]; saveFix(); });
   el.querySelectorAll("[data-undo]").forEach(b => b.onclick = () => { const [g, ...k] = b.dataset.undo.split("|"); delete ST.fix[g][k.join("|")]; saveFix(); });
+  el.querySelectorAll("[data-fxm]").forEach(b => b.onclick = () => { const [g, ...k] = b.dataset.fxm.split("|"); fxToMaster([[g, k.join("|")]]); });
+  if ($("#fxMstAll")) $("#fxMstAll").onclick = () => { if (!confirm(`수기 보완한 값 ${done.length}건을 모두 마스터 시트에 추가할까요?\n(같은 코드 줄이 있으면 빈칸만 채우고, 없으면 맨 아래 줄 추가 · 변경 이력에 남음)`)) return; fxToMaster(done.map(d => [d[6], d[0]])); };
   const collect = skip => {
     let n = 0;
     el.querySelectorAll("tr[data-k]").forEach(tr => {
