@@ -132,7 +132,17 @@ svg.ln text{font-size:11px;fill:var(--sub)}
 .stages button.on b{background:var(--red)}
 .stages .arr{align-self:center;color:#c9d0dc;padding:0 4px}
 .stg{display:none}
-body[data-stage="1"] #stage1,body[data-stage="2"] #stage2,body[data-stage="3"] #stage3,body[data-stage="4"] #stage4,body[data-stage="5"] #stage5{display:block}
+body[data-stage="1"] #stage1,body[data-stage="2"] #stage2,body[data-stage="3"] #stage3,body[data-stage="4"] #stage4,body[data-stage="5"] #stage5,body[data-stage="6"] #stage6{display:block}
+.mtw{overflow:auto;max-height:62vh;border:1px solid var(--line,#ddd);border-radius:8px}
+.mt{border-collapse:collapse;font-size:12px;white-space:nowrap}
+.mt th,.mt td{border:1px solid #e3e8f0;padding:3px 6px}
+.mt thead th{position:sticky;top:0;background:#1f3a68;color:#fff;z-index:1}
+.mt td.rn{background:#f3f5f9;color:#888;text-align:right;position:sticky;left:0}
+.mt td.e{cursor:text;min-width:40px;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+.mt td.e:hover{background:#fff8e1}
+.mt tr.hd td{background:#eef3fb;font-weight:600}
+.mt input{font:inherit;width:100%;min-width:80px;box-sizing:border-box;border:1px solid #3b82f6;padding:1px 3px}
+.dchg{background:#fff4d6}.dadd{background:#e8f6ec}.ddel{background:#fdeaea}
 .pbar{position:relative;height:8px;background:#eef1f6;border-radius:4px;min-width:90px;margin-top:4px}
 .pbar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;max-width:100%}
 .pbar b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--txt);opacity:.7}
@@ -169,6 +179,7 @@ footer{text-align:center;color:var(--sub);font-size:11px;padding:20px}
   <button type="button" data-stage="3"><b>3</b>INSIGHT <small id="stg3s"></small></button><span class="arr">›</span>
   <button type="button" data-stage="5"><b>4</b>목표 진척 <small id="stg5s"></small></button><span class="arr" style="margin-left:14px">|</span>
   <button type="button" data-stage="4" class="chk"><b>※</b>기준정보 점검 <span id="stg4s"></span></button>
+  <button type="button" data-stage="6" class="chk"><b>📚</b>마스터 관리</button>
 </nav>
 <main>
  <div id="stage1" class="stg">
@@ -263,6 +274,7 @@ footer{text-align:center;color:var(--sub);font-size:11px;padding:20px}
  <div id="stage3" class="stg"><div id="ins"></div></div>
  <div id="stage4" class="stg"><div id="fix"></div></div>
  <div id="stage5" class="stg"><div id="goal"></div></div>
+ <div id="stage6" class="stg"><div id="mst"></div></div>
 </main>
 <footer>계산 로직은 기존 엑셀 수식과 동일 · 출고가/변동원가/운송비 = 기준정보, 율·금액 = 거래조건</footer>
 
@@ -2260,6 +2272,7 @@ function stageStatus() {
 function setStage(n) {
   document.body.dataset.stage = n; ls.set("dc_stage", n);
   if (String(n) === "3" && INS_DIRTY) { try { renderIns(); } catch (e) { console.error(e); } }
+  if (String(n) === "6") setTimeout(() => { try { mstRender(); } catch (e) { console.error(e); } }, 0);
   document.querySelectorAll("#stages button").forEach(b => b.classList.toggle("on", b.dataset.stage === String(n)));
   window.scrollTo(0, 0);
 }
@@ -2683,13 +2696,13 @@ $("#arcSave").onclick = async () => {
 };
 /* ================= 월별 기준 시트(조건) 보관: condm[ym] = { savedAt, refSrc, pt{rate,cost,prod,base} } ================= */
 let CONDM = {};
-const REF_KEYS = () => PS.filter(isRefP).map(p => p.k);
+const REF_KEYS = () => PS.filter(p => p.k !== "raw").map(p => p.k);   // 기준 4개 + 목표 = 마스터
 const nowStr = () => { const d = new Date(), p2 = n => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`; };
 async function condSave(ym, quiet) {
   const refSrc = await DB.get("refSrc"), pt = {}; REF_KEYS().forEach(k => { if (PT[k]) pt[k] = PT[k]; });
   if (!Object.keys(pt).length && !(refSrc && refSrc.type === "file")) { if (!quiet) alert("저장할 기준 시트가 없어요"); return false; }
   CONDM[ym] = { savedAt: nowStr(), refSrc: refSrc && refSrc.type === "file" ? refSrc : { type: "paste" }, pt };
-  await DB.set("condm", CONDM); ls.set("dc_condFrom", ym); condBar(); arcRender();
+  await DB.set("condm", CONDM); ls.set("dc_condFrom", ym); condBar(); arcRender(); try { mstRender(); } catch (e) { }
   if (!quiet) alert(`${ym} 조건(기준 시트) 저장 완료 ✅`);
   return true;
 }
@@ -2700,7 +2713,7 @@ async function condLoad(ym) {
   await DB.set("pt", { ...PT }); await DB.set("refSrc", c.refSrc || { type: "paste" });
   $("#pTxt").value = PT[pCur]; pTabs();
   if (c.refSrc && c.refSrc.type === "file") loadRefWb(wbOf(c.refSrc.buf), c.refSrc.name); else applyPasteRef();
-  ls.set("dc_condFrom", ym); rebuildDays(); run(); condBar();
+  ls.set("dc_condFrom", ym); rebuildDays(); run(); condBar(); try { mstRender(); } catch (e) { }
 }
 // 기준 파일 카드 아래: 지금 어느 달 조건인지 + 기준월 조건이 따로 있으면 안내
 function condBar() {
@@ -2715,6 +2728,115 @@ function condBar() {
 }
 document.addEventListener("click", e => { const t = e.target; if (!t) return; if (t.dataset && t.dataset.cload) condLoad(t.dataset.cload); if (t.id === "condSaveBtn") { const ym = $("#ym").value; if (!ym) { alert("기준월을 먼저 정해주세요"); return; } if (CONDM[ym] && !confirm(`${ym} 조건이 이미 있어요 (${CONDM[ym].savedAt}). 지금 기준 시트로 덮어쓸까요?`)) return; condSave(ym); } });
 DB.get("condm").then(c => { CONDM = c || {}; condBar(); arcRender(); });
+
+/* ================= 📚 마스터 관리: 기준 4개 + 목표를 표로 보고 고치기 · 변경 이력 · 월별 비교 ================= */
+const MS = { k: "rate", q: "", view: "edit", a: "", b: "__cur" };
+let CHG = []; DB.get("chglog").then(v => { CHG = v || []; });
+const toTSV = g => g.map(r => (r || []).map(v => { const s = v == null ? "" : String(v); return /[\t\n"]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join("\t")).join("\n");
+const mstGrid = k => (PT[k] && PT[k].trim()) ? parseTSV(PT[k]) : [];
+// 머리글 행: 앞 15줄 중 숫자 아닌 글자 칸이 가장 많은 줄
+function mstHead(g) { let best = -1, bn = 2; for (let i = 0; i < Math.min(g.length, 15); i++) { const n = (g[i] || []).filter(v => v && typeof pVal(v) === "string").length; if (n > bn) { bn = n; best = i; } } return best; }
+const mstHdrName = (g, hr, c) => { if (hr < 0) return colL(c); for (let i = hr; i >= Math.max(0, hr - 2); i--) { const v = g[i] && g[i][c]; if (v && String(v).trim()) return colL(c) + " " + String(v).trim(); } return colL(c); };
+// 한 줄을 사람이 알아볼 이름으로: 글자 칸(코드 포함) 앞쪽 3개
+const VAL_HDR = /(율|금액|가$|가격|원가|운송|물류|목표|비용|단가|수량|%|일수|매출|CM|DC|장려|판관)/;
+function mstIsVal(g, hr, c, v) { const h = hr >= 0 && g[hr] ? String(g[hr][c] || "") : ""; const p = pVal(String(v ?? "")); if (typeof p !== "number") return false; return VAL_HDR.test(h) || /[.%]/.test(String(v)); }
+function mstRowLbl(g, hr, r, c0 = 0, c1 = 9999) { const row = g[r] || []; const out = []; for (let c = c0; c <= Math.min(c1, row.length - 1) && out.length < 3; c++) { const v = row[c]; if (v == null || String(v).trim() === "") continue; if (mstIsVal(g, hr, c, v)) continue; out.push(String(v).trim()); } return out.join(" · ") || `${r + 1}행`; }
+// 거래조건은 한 줄에 율(A~K)·분배(L~X)·SKU(Y~) 세 구역
+const mstBlocks = k => k === "rate" ? [[0, 10, "율"], [11, 23, "분배"], [24, 60, "SKU"]] : [[0, 9999, ""]];
+async function mstPersist(k) {
+  if (k !== "raw") try { if (PT[k]) localStorage.setItem("dc_p_" + k, PT[k]); else localStorage.removeItem("dc_p_" + k); } catch (e) { }
+  await DB.set("pt", { ...PT }); if (k !== "goal") await DB.set("refSrc", { type: "paste" });
+}
+function mstApply(k) { if (k === "goal") { GC.t = null; render(); return; } applyPasteRef(); rebuildDays(); run(); }
+function mstLog(k, kind, row, col, from, to) {
+  const p = PS.find(x => x.k === k);
+  CHG.unshift({ at: nowStr(), ym: $("#ym").value || "", cond: ls.get("dc_condFrom") || "", sheet: p ? p.t : k, kind, row, col, from: from ?? "", to: to ?? "" });
+  if (CHG.length > 5000) CHG.length = 5000; DB.set("chglog", CHG);
+}
+async function mstEdit(k, r, c, val) {
+  const g = mstGrid(k); while (g.length <= r) g.push([]); const row = g[r]; while (row.length <= c) row.push("");
+  const old = row[c] ?? ""; if (String(old) === String(val)) return;
+  row[c] = val; PT[k] = toTSV(g); await mstPersist(k);
+  const hr = mstHead(g), bl = mstBlocks(k).find(b => c >= b[0] && c <= b[1]);
+  mstLog(k, "수정", mstRowLbl(g, hr, r, bl[0], bl[1]) + (bl[2] ? ` (${bl[2]})` : ""), mstHdrName(g, hr, c), old, val);
+  mstApply(k); mstRender();
+}
+// 월별 비교: 각 구역 줄을 "글자 칸 = 키", "값 칸 = 비교 대상"으로
+function mstIndex(k, txt) {
+  const g = txt && txt.trim() ? parseTSV(txt) : [], hr = mstHead(g), M = new Map();
+  g.forEach((row, r) => { if (r <= hr) return; for (const [c0, c1, bn] of mstBlocks(k)) {
+    const keyP = [], vals = {}; let any = false;
+    for (let c = c0; c <= Math.min(c1, row.length - 1); c++) { const v = row[c]; if (v == null || String(v).trim() === "") continue; any = true; if (mstIsVal(g, hr, c, v)) vals[c] = String(v).trim(); else keyP.push(String(v).trim()); }
+    if (!any || !keyP.length) continue;
+    let key = bn + "|" + keyP.join("|"), n = 2; while (M.has(key)) key = bn + "|" + keyP.join("|") + "#" + n++;
+    M.set(key, { lbl: keyP.slice(0, 4).join(" · ") + (bn ? ` (${bn})` : ""), vals, g, hr });
+  } });
+  return M;
+}
+function mstDiff(k, ta, tb) {
+  const A = mstIndex(k, ta), B = mstIndex(k, tb), out = [];
+  for (const [key, b] of B) { const a = A.get(key);
+    if (!a) { out.push({ kind: "추가", lbl: b.lbl, col: "", from: "", to: Object.entries(b.vals).map(([c, v]) => mstHdrName(b.g, b.hr, +c).replace(/^[A-Z]+ /, "") + " " + v).join(", ") }); continue; }
+    const cols = new Set([...Object.keys(a.vals), ...Object.keys(b.vals)]);
+    for (const c of cols) if ((a.vals[c] ?? "") !== (b.vals[c] ?? "")) out.push({ kind: "변경", lbl: b.lbl, col: mstHdrName(b.g, b.hr, +c), from: a.vals[c] ?? "", to: b.vals[c] ?? "" });
+  }
+  for (const [key, a] of A) if (!B.has(key)) out.push({ kind: "삭제", lbl: a.lbl, col: "", from: Object.entries(a.vals).map(([c, v]) => mstHdrName(a.g, a.hr, +c).replace(/^[A-Z]+ /, "") + " " + v).join(", "), to: "" });
+  return out;
+}
+const mstTxt = (src, k) => src === "__cur" ? (PT[k] || "") : ((CONDM[src] && CONDM[src].pt && CONDM[src].pt[k]) || "");
+function mstRender() {
+  const box = $("#mst"); if (!box) return;
+  const MK = PS.filter(p => p.k !== "raw"), ym = $("#ym").value || "", from = ls.get("dc_condFrom") || "";
+  const yms = Object.keys(CONDM).sort();
+  let h = `<section class="card"><h2>📚 마스터 관리</h2>
+    <div class="help">거래조건 · 비용배부분류 · 제품분류 · 기준정보 · 목표를 여기서 보고 고쳐요. 칸을 클릭해서 고치면 바로 재계산되고 변경 이력에 남아요. 월별 버전은 「📑 현재 조건 → 월 저장」으로 남기고, 새 달은 지난달 조건을 불러와서 바뀐 것만 고치면 돼요. 통째로 바꿀 땐 「1 업로드」의 붙여넣기 칸 사용.</div>
+    <div class="row" style="margin-top:8px;align-items:center;gap:8px;flex-wrap:wrap">
+      <span><b>현재 조건:</b> ${from ? esc(from) + " 기준" : "월 지정 안 됨"} · <b>기준월:</b> ${esc(ym || "-")}</span>
+      <button type="button" class="sec" id="condSaveBtn" style="padding:3px 10px">📑 현재 조건 → ${esc(ym || "기준월")} 저장</button>
+      ${yms.length ? `<span>불러오기: ${yms.map(y => `<button type="button" class="sec" data-cload="${esc(y)}" style="padding:2px 8px">${esc(y)}</button>`).join(" ")}</span>` : `<span class="muted">저장된 월 조건 없음</span>`}
+    </div>
+    <div class="ptabs" style="margin-top:10px">${["edit", "diff", "log"].map(v => `<button type="button" data-mv="${v}" class="${MS.view === v ? "on" : ""}">${{ edit: "✏️ 보기·수정", diff: "🔍 월별 비교", log: "📜 변경 이력" }[v]}${v === "log" && CHG.length ? `<i>${CHG.length}</i>` : ""}</button>`).join("")}</div>`;
+  if (MS.view === "edit") {
+    const g = mstGrid(MS.k), hr = mstHead(g), q = MS.q.trim().toLowerCase();
+    const ncol = Math.min(60, g.reduce((m, r) => Math.max(m, r ? r.length : 0), 0));
+    const rows = []; g.forEach((r, i) => { if (!q || i <= hr || (r || []).some(v => String(v ?? "").toLowerCase().includes(q))) rows.push(i); });
+    const LIM = 400, shown = rows.slice(0, LIM);
+    h += `<div class="ptabs" style="margin-top:8px">${MK.map(p => { const n = mstGrid(p.k).length; return `<button type="button" data-mk="${p.k}" class="${p.k === MS.k ? "on" : ""}">${p.t}<i>${n ? n.toLocaleString() + "행" : "비어있음"}</i></button>`; }).join("")}</div>
+      <div class="row" style="margin:8px 0;gap:8px;align-items:center"><input type="text" id="mstQ" placeholder="검색 (채널·SKU·제품명·분류…)" value="${esc(MS.q)}" style="width:260px">
+      <span class="muted">${g.length ? `${rows.length.toLocaleString()}행${rows.length > LIM ? ` 중 ${LIM}행 표시 (검색으로 좁혀주세요)` : ""}` : ""}</span>
+      <button type="button" class="sec" id="mstAdd" style="margin-left:auto">＋ 맨 아래 줄 추가</button></div>`;
+    if (!g.length) h += `<div class="help">${esc(PS.find(p => p.k === MS.k).t)} 시트가 비어 있어요. 「1 업로드」 → 붙여넣기 칸에서 한 번 넣거나, 저장된 월 조건을 불러오세요.</div>`;
+    else h += `<div class="mtw"><table class="mt"><thead><tr><th></th>${Array.from({ length: ncol }, (_, c) => `<th>${colL(c)}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(i => { const r = g[i] || []; return `<tr class="${i === hr ? "hd" : ""}"><td class="rn">${i + 1}</td>${Array.from({ length: ncol }, (_, c) => `<td class="e" data-mr="${i}" data-mc="${c}">${esc(r[c] ?? "")}</td>`).join("")}<td>${i > hr ? `<button type="button" class="sec" data-mdel="${i}" style="padding:0 6px" title="이 줄 삭제">✕</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+  } else if (MS.view === "diff") {
+    const opts = sel => [`<option value="__cur"${sel === "__cur" ? " selected" : ""}>현재 (화면 조건)</option>`, ...yms.map(y => `<option value="${esc(y)}"${sel === y ? " selected" : ""}>${esc(y)} 저장분</option>`)].join("");
+    if (!MS.a) MS.a = yms.length ? yms[yms.length - 1] : "__cur";
+    h += `<div class="row" style="margin:10px 0;gap:8px;align-items:center"><select id="mstA">${opts(MS.a)}</select> → <select id="mstB">${opts(MS.b)}</select> <span class="muted">왼쪽 대비 오른쪽에서 바뀐 것</span></div>`;
+    let tot = 0; const parts = MK.map(p => { const d = mstDiff(p.k, mstTxt(MS.a, p.k), mstTxt(MS.b, p.k)); tot += d.length; if (!d.length) return ""; const LIM = 300;
+      return `<h3 style="margin:12px 0 4px">${esc(p.t)} <span class="muted" style="font-weight:400">${d.length}건</span></h3><div class="mtw" style="max-height:40vh"><table class="mt"><thead><tr><th>구분</th><th>항목</th><th>열</th><th>이전</th><th>이후</th></tr></thead><tbody>${d.slice(0, LIM).map(x => `<tr class="${{ 추가: "dadd", 삭제: "ddel", 변경: "dchg" }[x.kind]}"><td>${x.kind}</td><td>${esc(x.lbl)}</td><td>${esc(x.col)}</td><td>${esc(x.from)}</td><td><b>${esc(x.to)}</b></td></tr>`).join("")}</tbody></table></div>${d.length > LIM ? `<div class="muted">… ${d.length - LIM}건 더</div>` : ""}`; }).join("");
+    h += MS.a === MS.b ? `<div class="help">같은 걸 고르셨어요</div>` : tot ? parts : `<div class="help">✅ 바뀐 게 없어요</div>`;
+  } else {
+    const LIM = 500;
+    h += CHG.length ? `<div class="mtw" style="margin-top:10px"><table class="mt"><thead><tr><th>시각</th><th>기준월</th><th>시트</th><th>구분</th><th>항목</th><th>열</th><th>이전</th><th>이후</th></tr></thead><tbody>${CHG.slice(0, LIM).map(x => `<tr><td>${esc(x.at)}</td><td>${esc(x.ym)}</td><td>${esc(x.sheet)}</td><td>${esc(x.kind)}</td><td>${esc(x.row)}</td><td>${esc(x.col)}</td><td>${esc(x.from)}</td><td><b>${esc(x.to)}</b></td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="help" style="margin-top:10px">아직 화면에서 고친 기록이 없어요. (붙여넣기로 통째로 바꾼 건 「🔍 월별 비교」로 확인)</div>`;
+  }
+  box.innerHTML = h + `</section>`;
+}
+document.addEventListener("click", async e => {
+  const t = e.target; if (!t || !t.closest || !t.closest("#mst")) return;
+  if (t.dataset.mv) { MS.view = t.dataset.mv; mstRender(); return; }
+  if (t.dataset.mk) { MS.k = t.dataset.mk; MS.q = ""; mstRender(); return; }
+  if (t.id === "mstAdd") { const g = mstGrid(MS.k); if (!g.length) return; g.push([]); PT[MS.k] = toTSV(g); await mstPersist(MS.k); mstLog(MS.k, "줄 추가", `${g.length}행`, "", "", ""); MS.q = ""; mstRender(); const w = document.querySelector("#mst .mtw"); if (w) w.scrollTop = w.scrollHeight; return; }
+  if (t.dataset.mdel != null) { const r = +t.dataset.mdel, g = mstGrid(MS.k), hr = mstHead(g); const lbl = mstRowLbl(g, hr, r); if (!confirm(`${r + 1}행 (${lbl}) 을 삭제할까요?`)) return; const was = (g[r] || []).join(" | "); g.splice(r, 1); PT[MS.k] = toTSV(g); await mstPersist(MS.k); mstLog(MS.k, "줄 삭제", lbl, "", was, ""); mstApply(MS.k); mstRender(); return; }
+  const td = t.closest("td.e"); if (td && !td.querySelector("input")) {
+    const r = +td.dataset.mr, c = +td.dataset.mc, k = MS.k, old = td.textContent;
+    td.innerHTML = `<input value="${esc(old)}">`; const inp = td.querySelector("input"); inp.focus(); inp.select();
+    let done = false; const fin = save => { if (done) return; done = true; if (save && inp.value !== old) mstEdit(k, r, c, inp.value); else td.textContent = old; };
+    inp.onkeydown = ev => { if (ev.key === "Enter") fin(true); else if (ev.key === "Escape") fin(false); };
+    inp.onblur = () => fin(true);
+  }
+});
+document.addEventListener("input", e => { if (e.target && e.target.id === "mstQ") { MS.q = e.target.value; clearTimeout(MS.qt); MS.qt = setTimeout(() => { mstRender(); const q = $("#mstQ"); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }, 250); } });
+document.addEventListener("change", e => { const t = e.target; if (!t) return; if (t.id === "mstA") { MS.a = t.value; mstRender(); } if (t.id === "mstB") { MS.b = t.value; mstRender(); } });
 
 // 백업 = "DCCALC1:" + base64(gzip(JSON{archive, ref 붙여넣기 시트}))
 const b64 = { enc: u8 => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }, dec: s => Uint8Array.from(atob(s), c => c.charCodeAt(0)) };
@@ -2796,7 +2918,7 @@ $("#btnForget").onclick = async () => {
 };
 
 /* ================= 전체 저장 파일 (브라우저 저장소 → .json 파일, 다른 PC·기록 삭제 대비) ================= */
-const SAVE_DB_KEYS = ["pt", "refSrc", "rawSrc", "archive", "fix", "condm"];
+const SAVE_DB_KEYS = ["pt", "refSrc", "rawSrc", "archive", "fix", "condm", "chglog"];
 const u8ToB64 = u => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
 const b64ToU8 = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
 const saveEnc = v => v instanceof Uint8Array ? { __u8: u8ToB64(v) } : v instanceof ArrayBuffer ? { __u8: u8ToB64(new Uint8Array(v)) }
