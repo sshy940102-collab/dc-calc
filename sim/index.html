@@ -180,6 +180,19 @@ footer{text-align:center;color:var(--sub);font-size:11px;padding:20px}
       <div class="chips" id="refChips"></div>
       <button type="button" id="btnSample" style="margin-top:8px;padding:6px 12px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;cursor:pointer;font-size:12.5px">🧪 샘플 불러오기 (파일 없이 테스트)</button>
       <button type="button" id="btnForget" style="margin-top:8px;padding:6px 12px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:var(--sub);cursor:pointer;font-size:12.5px">🗑 저장된 입력 지우기</button>
+      <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--line,#ccc)">
+        <button type="button" id="cSave" style="padding:6px 12px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;cursor:pointer;font-size:12.5px">☁ 온라인 저장</button>
+        <button type="button" id="cLoad" style="padding:6px 12px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;cursor:pointer;font-size:12.5px">☁ 불러오기</button>
+        <button type="button" id="cSet" style="padding:6px 10px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:var(--sub);cursor:pointer;font-size:12px">⚙ 연결 설정</button>
+        <div id="cBox" style="display:none;margin-top:8px;padding:10px;border:1px solid #b8c9e8;border-radius:8px;background:#f6f9fe;font-size:12px">
+          <label class="f">접속 키 (GitHub 토큰)<input type="password" id="cTok" autocomplete="off" style="width:100%"></label>
+          <label class="f" style="margin-top:6px">암호화 비밀번호<input type="password" id="cPw" autocomplete="off" style="width:100%"></label>
+          <div class="muted" style="margin-top:4px">이 PC 브라우저에만 기억돼요. 키 묶음이 심어진 뒤엔 <b>비밀번호만</b> 넣으면 돼요 (접속 키 칸은 비워도 됨). 비밀번호를 잊으면 저장본을 열 수 없어요.</div>
+          <div class="row" style="margin-top:6px"><button type="button" id="cOk">저장하고 닫기</button><button type="button" class="sec" id="cMk">🔐 키 묶음 만들기</button><button type="button" class="sec" id="cX">닫기</button></div>
+          <div id="cKb" style="display:none;margin-top:6px"><textarea id="cKbT" readonly spellcheck="false" style="height:60px;width:100%;font-size:11px"></textarea></div>
+        </div>
+        <div class="muted" id="cMsg" style="font-size:11.5px;margin-top:4px">기준 시트 · 로우 · 보관함 · 수정값을 비밀번호로 암호화해 비공개 저장소에 보관 → 기록을 지워도, 다른 PC에서도 ☁ 불러오기로 복원</div>
+      </div>
       <div class="muted" id="restoreMsg" style="font-size:11.5px;margin-top:6px"></div>
     </section>
     <section class="card">
@@ -2742,6 +2755,87 @@ $("#btnForget").onclick = async () => {
   location.reload();
 };
 
+/* ================= 전체 저장 파일 (브라우저 저장소 → .json 파일, 다른 PC·기록 삭제 대비) ================= */
+const SAVE_DB_KEYS = ["pt", "refSrc", "rawSrc", "archive", "fix"];
+const u8ToB64 = u => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+const b64ToU8 = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+const saveEnc = v => v instanceof Uint8Array ? { __u8: u8ToB64(v) } : v instanceof ArrayBuffer ? { __u8: u8ToB64(new Uint8Array(v)) }
+  : Array.isArray(v) ? v.map(saveEnc) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, saveEnc(x)])) : v;
+const saveDec = v => v && typeof v === "object" && !Array.isArray(v) && typeof v.__u8 === "string" && Object.keys(v).length === 1 ? b64ToU8(v.__u8)
+  : Array.isArray(v) ? v.map(saveDec) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, saveDec(x)])) : v;
+// 지금 브라우저 저장 상태 → 객체 / 객체 → 브라우저 저장 (접속 키·비밀번호는 dcc_ 라서 제외)
+async function snapGet() {
+  const db = {}; for (const k of SAVE_DB_KEYS) { const v = await DB.get(k); if (v != null) db[k] = saveEnc(v); }
+  const lsv = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("dc_")) lsv[k] = localStorage.getItem(k); } } catch (e) { }
+  return { app: "dc_calc", ver: 1, saved: new Date().toISOString(), db, ls: lsv };
+}
+async function snapPut(o) {
+  if (!o || o.app !== "dc_calc" || !o.db) throw new Error("DC 계산기 저장본이 아니에요");
+  for (const k of SAVE_DB_KEYS) { if (k in o.db) await DB.set(k, saveDec(o.db[k])); else await DB.del(k); }
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith("dc_")) localStorage.removeItem(k); for (const [k, v] of Object.entries(o.ls || {})) localStorage.setItem(k, v); } catch (x) { }
+}
+/* ---- 온라인 저장: 비밀번호 암호화(PBKDF2 25만회 + AES-GCM 256) → GitHub 비공개 저장소 dc-calc-data/save.enc.json ---- */
+const CL = { repo: "sshy940102-collab/dc-calc-data", path: "save.enc.json",
+  // 키 묶음: 접속 키를 사용자 비밀번호로 암호화한 것 (⚙ 연결 설정 → 🔐 키 묶음 만들기). 있으면 다른 PC에선 비밀번호만 입력
+  keyBlob: "" };
+const clPw = () => ls.get("dcc_pw") || "";
+let clTokCache = null;
+async function clTok() {
+  const own = (ls.get("dcc_tok") || "").trim(); if (own) return own;
+  if (!CL.keyBlob || !clPw()) return "";
+  if (clTokCache && clTokCache.pw === clPw()) return clTokCache.tok;
+  try { const tok = String(await clDecrypt(CL.keyBlob, clPw())); clTokCache = { pw: clPw(), tok }; return tok; } catch (e) { return ""; }
+}
+const te = new TextEncoder(), td = new TextDecoder();
+async function zip(u8, back) { if (typeof CompressionStream === "undefined") return u8; const s = new Blob([u8]).stream().pipeThrough(back ? new DecompressionStream("gzip") : new CompressionStream("gzip")); return new Uint8Array(await new Response(s).arrayBuffer()); }
+async function clKey(pw, salt) { const k = await crypto.subtle.importKey("raw", te.encode(pw), "PBKDF2", false, ["deriveKey"]); return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 250000, hash: "SHA-256" }, k, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]); }
+async function clEncrypt(obj, pw) {
+  const gz = typeof CompressionStream !== "undefined", plain = await zip(te.encode(JSON.stringify(obj)));
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await clKey(pw, salt), plain));
+  return JSON.stringify({ app: "dc_calc_enc", v: 1, gz, saved: obj.saved, salt: u8ToB64(salt), iv: u8ToB64(iv), ct: u8ToB64(ct) });
+}
+async function clDecrypt(txt, pw) {
+  const e = JSON.parse(txt); if (!e || e.app !== "dc_calc_enc") throw new Error("저장본 형식이 달라요");
+  let p; try { p = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToU8(e.iv) }, await clKey(pw, b64ToU8(e.salt)), b64ToU8(e.ct))); } catch (x) { throw new Error("비밀번호가 맞지 않아요"); }
+  if (e.gz) p = await zip(p, true);
+  return JSON.parse(td.decode(p));
+}
+const clApi = async (accept, init = {}) => fetch(`https://api.github.com/repos/${CL.repo}/contents/${CL.path}`, { cache: "no-store", ...init, headers: { Authorization: "Bearer " + await clTok(), Accept: accept, "X-GitHub-Api-Version": "2022-11-28", ...(init.headers || {}) } });
+const clErr = async r => { if (r.status === 401) return "접속 키가 틀렸거나 만료됐어요 (⚙ 연결 설정)"; if (r.status === 403) return "접속 키 권한이 부족해요 (dc-calc-data 저장소 Contents 읽기·쓰기 필요)"; let m = ""; try { m = (await r.json()).message || ""; } catch (x) { } return `GitHub 응답 ${r.status} ${m}`; };
+const clMsg = t => { $("#cMsg").textContent = t; };
+const clReady = async () => { if (clPw() && await clTok()) return true; $("#cBox").style.display = ""; clMsg(clPw() && CL.keyBlob && !ls.get("dcc_tok") ? "비밀번호가 맞지 않아요 (⚙ 연결 설정)" : CL.keyBlob ? "먼저 비밀번호를 넣어주세요" : "먼저 접속 키와 비밀번호를 넣어주세요"); return false; };
+$("#cSet").onclick = () => { $("#cTok").value = ls.get("dcc_tok") || ""; $("#cPw").value = clPw(); $("#cBox").style.display = ""; $("#cKb").style.display = "none"; };
+$("#cMk").onclick = async () => {
+  const tok = $("#cTok").value.trim(), pw = $("#cPw").value;
+  if (!tok || !pw) { clMsg("키 묶음을 만들려면 접속 키와 비밀번호를 둘 다 넣어주세요"); return; }
+  const blob = JSON.stringify({ ...JSON.parse(await clEncrypt(tok, pw)), saved: undefined });
+  $("#cKb").style.display = ""; $("#cKbT").value = blob; $("#cKbT").select();
+  try { await navigator.clipboard.writeText(blob); clMsg("🔐 키 묶음 복사됨 → 그대로 보내주면 툴에 심어둘게요 (비밀번호 없인 못 여는 암호문)"); } catch (e) { clMsg("🔐 아래 칸의 키 묶음을 복사해서 보내주세요"); }
+};
+$("#cX").onclick = () => { $("#cBox").style.display = "none"; };
+$("#cOk").onclick = async () => { ls.set("dcc_tok", $("#cTok").value.trim()); ls.set("dcc_pw", $("#cPw").value); clTokCache = null; $("#cBox").style.display = "none"; clMsg(clPw() && await clTok() ? "✅ 연결 설정 저장됨 (이 PC)" : CL.keyBlob && clPw() ? "❌ 비밀번호가 맞지 않아요" : CL.keyBlob ? "비밀번호를 넣어주세요" : "접속 키·비밀번호를 둘 다 넣어주세요"); };
+$("#cSave").onclick = async () => {
+  if (!await clReady()) return;
+  try {
+    clMsg("☁ 저장 중…");
+    const snap = await snapGet(), body = await clEncrypt(snap, clPw());
+    let sha; const m = await clApi("application/vnd.github+json"); if (m.ok) sha = (await m.json()).sha; else if (m.status !== 404) throw new Error(await clErr(m));
+    const r = await clApi("application/vnd.github+json", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "save " + snap.saved, content: u8ToB64(te.encode(body)), ...(sha ? { sha } : {}) }) });
+    if (!r.ok) throw new Error(await clErr(r));
+    clMsg(`✅ 온라인 저장 완료 ${new Date(snap.saved).toLocaleString("ko-KR")} · ${Math.round(body.length / 1024)}KB 암호화`);
+  } catch (e) { clMsg("❌ 저장 실패: " + e.message); }
+};
+$("#cLoad").onclick = async () => {
+  if (!await clReady()) return;
+  try {
+    clMsg("☁ 불러오는 중…");
+    const r = await clApi("application/vnd.github.raw+json"); if (r.status === 404) throw new Error("아직 온라인 저장본이 없어요"); if (!r.ok) throw new Error(await clErr(r));
+    const o = await clDecrypt(await r.text(), clPw());
+    if (!confirm(`온라인 저장본 (${new Date(o.saved).toLocaleString("ko-KR")} 저장)\n\n지금 이 PC에 있는 입력·보관함을 저장본으로 바꿀까요?`)) { clMsg(""); return; }
+    await snapPut(o); location.reload();
+  } catch (e) { clMsg("❌ 불러오기 실패: " + e.message); }
+};
 $("#ym").oninput = () => { ls.set("dc_ym", $("#ym").value); run(); };
 $("#defCh").oninput = () => { ls.set("dc_defCh", $("#defCh").value); if (ST.raw.length) { rawChips(); rebuildDays(); } run(); };
 (function init() {
