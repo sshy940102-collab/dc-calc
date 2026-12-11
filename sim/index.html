@@ -2818,7 +2818,7 @@ document.addEventListener("click", async e => {
 });
 
 /* ================= 📚 마스터 관리: 기준 4개 + 목표를 표로 보고 고치기 · 변경 이력 · 월별 비교 ================= */
-const MS = { k: "rate", q: "", view: "edit", a: "", b: "__cur" };
+const MS = { k: "rate", q: "", view: "edit", a: "", b: "__cur", blk: 0, addRow: -1 };
 let CHG = []; DB.get("chglog").then(v => { CHG = v || []; });
 const toTSV = g => g.map(r => (r || []).map(v => { const s = v == null ? "" : String(v); return /[\t\n"]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join("\t")).join("\n");
 const mstGrid = k => (PT[k] && PT[k].trim()) ? parseTSV(PT[k]) : [];
@@ -2920,15 +2920,20 @@ function mstRender() {
     <div class="ptabs" style="margin-top:10px">${["edit", "diff", "log"].map(v => `<button type="button" data-mv="${v}" class="${MS.view === v ? "on" : ""}">${{ edit: "✏️ 보기·수정", diff: "🔍 월별 비교", log: "📜 변경 이력" }[v]}${v === "log" && CHG.length ? `<i>${CHG.length}</i>` : ""}</button>`).join("")}</div>`;
   if (MS.view === "edit") {
     const g = mstGrid(MS.k), hr = mstHead(g), q = MS.q.trim().toLowerCase();
-    const ncol = Math.min(60, g.reduce((m, r) => Math.max(m, r ? r.length : 0), 0));
-    const rows = []; g.forEach((r, i) => { if (!q || i <= hr || (r || []).some(v => String(v ?? "").toLowerCase().includes(q))) rows.push(i); });
+    // 거래조건은 한 줄에 ① 율 · ② 분배 · ③ SKU 세 구역이 옆으로 붙어 있음 → 구역별로 보고 고치고 지움 (줄 삭제가 다른 구역을 지우지 않게)
+    const BL = mstBlocks(MS.k), multi = BL.length > 1; if (MS.blk >= BL.length) MS.blk = 0;
+    const [b0, b1] = BL[MS.blk], ncolAll = Math.min(60, g.reduce((m, r) => Math.max(m, r ? r.length : 0), 0)), c0 = multi ? b0 : 0, c1 = multi ? Math.min(b1, ncolAll - 1) : ncolAll - 1, ncol = Math.max(0, c1 - c0 + 1);
+    const inB = r => (r || []).slice(c0, c1 + 1);
+    const rows = []; g.forEach((r, i) => { if (i <= hr) { rows.push(i); return; } const cells = inB(r); if (multi && i !== MS.addRow && !cells.some(v => String(v ?? "").trim())) return; if (!q || i === MS.addRow || cells.some(v => String(v ?? "").toLowerCase().includes(q))) rows.push(i); });
+    if (MS.addRow >= g.length) rows.push(MS.addRow);
     const LIM = 400, shown = rows.slice(0, LIM);
     h += `<div class="ptabs" style="margin-top:8px">${MK.map(p => { const n = mstGrid(p.k).length; return `<button type="button" data-mk="${p.k}" class="${p.k === MS.k ? "on" : ""}">${p.t}<i>${n ? n.toLocaleString() + "행" : "비어있음"}</i></button>`; }).join("")}</div>
       <div class="row" style="margin:8px 0;gap:8px;align-items:center"><input type="text" id="mstQ" placeholder="검색 (채널·SKU·제품명·분류…)" value="${esc(MS.q)}" style="width:260px">
       <span class="muted">${g.length ? `${rows.length.toLocaleString()}행${rows.length > LIM ? ` 중 ${LIM}행 표시 (검색으로 좁혀주세요)` : ""}` : ""}</span>
-      <button type="button" class="sec" id="mstAdd" style="margin-left:auto">＋ 맨 아래 줄 추가</button></div>`;
+      <button type="button" class="sec" id="mstAdd" style="margin-left:auto">＋ ${multi ? esc(["① 율", "② 분배", "③ SKU"][MS.blk]) + " 맨 아래 줄 추가" : "맨 아래 줄 추가"}</button></div>`;
+    if (multi && g.length) h = h.replace(`<div class="row" style="margin:8px 0;gap:8px;align-items:center"><input type="text" id="mstQ"`, `<div class="ptabs" style="margin-top:8px">${BL.map((b, i) => { const n = g.filter((r, j) => j > hr && (r || []).slice(b[0], b[1] + 1).some(v => String(v ?? "").trim())).length; return `<button type="button" data-mb="${i}" class="${i === MS.blk ? "on" : ""}">${["① 율 (A~K)", "② 분배 (L~X)", "③ SKU (Y~)"][i]}<i>${n}줄</i></button>`; }).join("")}</div><div class="row" style="margin:8px 0;gap:8px;align-items:center"><input type="text" id="mstQ"`);
     if (!g.length) h += `<div class="help">${esc(PS.find(p => p.k === MS.k).t)} 시트가 비어 있어요. 「1 업로드」 → 붙여넣기 칸에서 한 번 넣거나, 저장된 월 조건을 불러오세요.</div>`;
-    else h += `<div class="mtw"><table class="mt"><thead><tr><th></th>${Array.from({ length: ncol }, (_, c) => `<th>${colL(c)}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(i => { const r = g[i] || []; return `<tr class="${i === hr ? "hd" : ""}"><td class="rn">${i + 1}</td>${Array.from({ length: ncol }, (_, c) => `<td class="e" data-mr="${i}" data-mc="${c}">${esc(r[c] ?? "")}</td>`).join("")}<td>${i > hr ? `<button type="button" class="sec" data-mdel="${i}" style="padding:0 6px" title="이 줄 삭제">✕</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+    else h += `<div class="mtw"><table class="mt"><thead><tr><th></th>${Array.from({ length: ncol }, (_, j) => `<th>${colL(c0 + j)}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(i => { const r = g[i] || []; return `<tr class="${i === hr ? "hd" : ""}"><td class="rn">${i + 1}</td>${Array.from({ length: ncol }, (_, j) => `<td class="e" data-mr="${i}" data-mc="${c0 + j}">${esc(r[c0 + j] ?? "")}</td>`).join("")}<td>${i > hr ? `<button type="button" class="sec" data-mdel="${i}" style="padding:0 6px" title="${multi ? "이 구역 칸만 삭제 (아래 줄이 위로 올라옴, 다른 구역은 그대로)" : "이 줄 삭제"}">✕</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
   } else if (MS.view === "diff") {
     const opts = sel => [`<option value="__cur"${sel === "__cur" ? " selected" : ""}>현재 (화면 조건)</option>`, ...yms.map(y => `<option value="${esc(y)}"${sel === y ? " selected" : ""}>${esc(y)} 저장분</option>`)].join("");
     if (!MS.a) MS.a = yms.length ? yms[yms.length - 1] : "__cur";
@@ -2946,9 +2951,29 @@ function mstRender() {
 document.addEventListener("click", async e => {
   const t = e.target; if (!t || !t.closest || !t.closest("#mst")) return;
   if (t.dataset.mv) { MS.view = t.dataset.mv; mstRender(); return; }
-  if (t.dataset.mk) { MS.k = t.dataset.mk; MS.q = ""; mstRender(); return; }
-  if (t.id === "mstAdd") { const g = mstGrid(MS.k); if (!g.length) return; g.push([]); PT[MS.k] = toTSV(g); await mstPersist(MS.k); mstLog(MS.k, "줄 추가", `${g.length}행`, "", "", ""); MS.q = ""; mstRender(); const w = document.querySelector("#mst .mtw"); if (w) w.scrollTop = w.scrollHeight; return; }
-  if (t.dataset.mdel != null) { const r = +t.dataset.mdel, g = mstGrid(MS.k), hr = mstHead(g); const lbl = mstRowLbl(g, hr, r); if (!confirm(`${r + 1}행 (${lbl}) 을 삭제할까요?`)) return; const was = (g[r] || []).join(" | "); g.splice(r, 1); PT[MS.k] = toTSV(g); await mstPersist(MS.k); mstLog(MS.k, "줄 삭제", lbl, "", was, ""); mstApply(MS.k); mstRender(); return; }
+  if (t.dataset.mk) { MS.k = t.dataset.mk; MS.q = ""; MS.blk = 0; MS.addRow = -1; mstRender(); return; }
+  if (t.dataset.mb != null) { MS.blk = +t.dataset.mb; MS.q = ""; MS.addRow = -1; mstRender(); return; }
+  if (t.id === "mstAdd") {
+    const g = mstGrid(MS.k); if (!g.length) return; const BL = mstBlocks(MS.k);
+    if (BL.length > 1) {   // 구역: 그 구역 마지막 내용 줄 바로 아래 칸에 입력 (줄 자체는 안 늘림, 필요하면 맨 아래)
+      const [b0, b1] = BL[MS.blk]; let last = mstHead(g); g.forEach((r, i) => { if ((r || []).slice(b0, b1 + 1).some(v => String(v ?? "").trim())) last = Math.max(last, i); });
+      MS.addRow = last + 1; mstLog(MS.k, "줄 추가", `${last + 2}행 (${BL[MS.blk][2]})`, "", "", "");
+    } else { g.push([]); PT[MS.k] = toTSV(g); await mstPersist(MS.k); MS.addRow = g.length - 1; mstLog(MS.k, "줄 추가", `${g.length}행`, "", "", ""); }
+    MS.q = ""; mstRender(); const w = document.querySelector("#mst .mtw"); if (w) w.scrollTop = w.scrollHeight; return;
+  }
+  if (t.dataset.mdel != null) {
+    const r = +t.dataset.mdel, g = mstGrid(MS.k), hr = mstHead(g), BL = mstBlocks(MS.k);
+    if (BL.length > 1) {   // 구역 칸만 지우고 그 아래 같은 구역 칸을 한 칸씩 위로 (엑셀 "셀 삭제 → 위로 밀기")
+      const [b0, b1, bn] = BL[MS.blk], lbl = mstRowLbl(g, hr, r, b0, b1) + ` (${bn})`;
+      if (!confirm(`${r + 1}행 ${bn} 구역 (${lbl}) 을 삭제할까요?\n같은 줄의 다른 구역은 그대로 두고, 아래 ${bn} 줄들이 한 칸씩 올라와요.`)) return;
+      const was = (g[r] || []).slice(b0, b1 + 1).join(" | ").replace(/( \| )+$/, "");
+      for (let i = r; i < g.length; i++) { const cur = g[i] || (g[i] = []), nx = g[i + 1] || []; for (let c = b0; c <= b1; c++) { const v = nx[c]; if (v != null && v !== "") { while (cur.length <= c) cur.push(""); cur[c] = v; } else if (c < cur.length) cur[c] = ""; } }
+      while (g.length && !(g[g.length - 1] || []).some(v => String(v ?? "").trim())) g.pop();
+      g.forEach(rw => { if (rw) while (rw.length && (rw[rw.length - 1] == null || rw[rw.length - 1] === "")) rw.pop(); });
+      PT[MS.k] = toTSV(g); await mstPersist(MS.k); mstLog(MS.k, "칸 삭제", lbl, "", was, ""); MS.addRow = -1; mstApply(MS.k); mstRender(); return;
+    }
+    const lbl = mstRowLbl(g, hr, r); if (!confirm(`${r + 1}행 (${lbl}) 을 삭제할까요?`)) return; const was = (g[r] || []).join(" | "); g.splice(r, 1); PT[MS.k] = toTSV(g); await mstPersist(MS.k); mstLog(MS.k, "줄 삭제", lbl, "", was, ""); mstApply(MS.k); mstRender(); return;
+  }
   const td = t.closest("td.e"); if (td && !td.querySelector("input")) {
     const r = +td.dataset.mr, c = +td.dataset.mc, k = MS.k, old = td.textContent;
     td.innerHTML = `<input value="${esc(old)}">`; const inp = td.querySelector("input"); inp.focus(); inp.select();
