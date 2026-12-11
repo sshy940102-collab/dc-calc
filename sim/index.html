@@ -186,7 +186,8 @@ footer{text-align:center;color:var(--sub);font-size:11px;padding:20px}
         <button type="button" id="cHist" style="padding:6px 10px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:inherit;cursor:pointer;font-size:12px">📜 저장 이력</button>
         <button type="button" id="cSet" style="padding:6px 10px;border-radius:6px;border:1px solid var(--line,#ccc);background:transparent;color:var(--sub);cursor:pointer;font-size:12px">⚙ 연결 설정</button>
         <div id="cBox" style="display:none;margin-top:8px;padding:10px;border:1px solid #b8c9e8;border-radius:8px;background:#f6f9fe;font-size:12px">
-          <label class="f">접속 키 (GitHub 토큰)<input type="password" id="cTok" autocomplete="off" style="width:100%"></label>
+          <label class="f" id="cTokL">접속 키 (GitHub 토큰)<input type="password" id="cTok" autocomplete="new-password" style="width:100%"></label>
+          <a href="#" id="cTokShow" style="display:none;font-size:11px;color:var(--sub)">접속 키 직접 입력 (키 묶음 새로 만들 때만)</a>
           <label class="f" style="margin-top:6px">암호화 비밀번호<input type="password" id="cPw" autocomplete="off" style="width:100%"></label>
           <div class="muted" style="margin-top:4px">이 PC 브라우저에만 기억돼요. 키 묶음이 심어진 뒤엔 <b>비밀번호만</b> 넣으면 돼요 (접속 키 칸은 비워도 됨). 비밀번호를 잊으면 저장본을 열 수 없어요.</div>
           <div class="row" style="margin-top:6px"><button type="button" id="cOk">저장하고 닫기</button><button type="button" class="sec" id="cMk">🔐 키 묶음 만들기</button><button type="button" class="sec" id="cX">닫기</button></div>
@@ -2813,8 +2814,11 @@ async function clLoadText(txt, label) {
 }
 const clErr = async r => { if (r.status === 401) return "접속 키가 틀렸거나 만료됐어요 (⚙ 연결 설정)"; if (r.status === 403) return "접속 키 권한이 부족해요 (dc-calc-data 저장소 Contents 읽기·쓰기 필요)"; let m = ""; try { m = (await r.json()).message || ""; } catch (x) { } return `GitHub 응답 ${r.status} ${m}`; };
 const clMsg = t => { $("#cMsg").textContent = t; };
-const clReady = async () => { if (clPw() && await clTok()) return true; $("#cBox").style.display = ""; clMsg(clPw() && CL.keyBlob && !ls.get("dcc_tok") ? "비밀번호가 맞지 않아요 (⚙ 연결 설정)" : CL.keyBlob ? "먼저 비밀번호를 넣어주세요" : "먼저 접속 키와 비밀번호를 넣어주세요"); return false; };
-$("#cSet").onclick = () => { $("#cTok").value = ls.get("dcc_tok") || ""; $("#cPw").value = clPw(); $("#cBox").style.display = ""; $("#cKb").style.display = "none"; };
+const clReady = async () => { if (clPw() && await clTok()) return true; clBoxOpen(); clMsg(clPw() && CL.keyBlob && !ls.get("dcc_tok") ? "비밀번호가 맞지 않아요 (⚙ 연결 설정)" : CL.keyBlob ? "먼저 비밀번호를 넣어주세요" : "먼저 접속 키와 비밀번호를 넣어주세요"); return false; };
+// 키 묶음이 심어져 있으면 비밀번호 칸만 보여줌 (접속 키는 키 묶음 다시 만들 때만 펼침)
+const clBoxOpen = () => { const own = ls.get("dcc_tok") || "", hide = !!CL.keyBlob && !own; $("#cTok").value = own; $("#cPw").value = clPw(); $("#cTokL").style.display = hide ? "none" : ""; $("#cTokShow").style.display = hide ? "" : "none"; $("#cKb").style.display = "none"; $("#cBox").style.display = ""; };
+$("#cSet").onclick = clBoxOpen;
+$("#cTokShow").onclick = e => { e.preventDefault(); $("#cTokL").style.display = ""; $("#cTokShow").style.display = "none"; };
 $("#cMk").onclick = async () => {
   const tok = $("#cTok").value.trim(), pw = $("#cPw").value;
   if (!tok || !pw) { clMsg("키 묶음을 만들려면 접속 키와 비밀번호를 둘 다 넣어주세요"); return; }
