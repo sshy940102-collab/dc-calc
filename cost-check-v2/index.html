@@ -53,7 +53,7 @@ button:disabled{opacity:.4;cursor:default}
 .modebar{background:#fff;border:1px solid var(--line);border-left:4px solid var(--navy);border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12.5px}
 .stages .badge{background:var(--red);color:#fff;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:700}
 .stg{display:none}
-body[data-stage="1"] #stage1,body[data-stage="2"] #stage2,body[data-stage="3"] #stage3,body[data-stage="4"] #stage4,body[data-stage="5"] #stage5,body[data-stage="6"] #stage6,body[data-stage="7"] #stage7,body[data-stage="8"] #stage7,body[data-stage="9"] #stage9,body[data-stage="10"] #stage7,body[data-stage="11"] #stage11,body[data-stage="12"] #stage12,body[data-stage="13"] #stage13{display:block}
+body[data-stage="1"] #stage1,body[data-stage="2"] #stage2,body[data-stage="3"] #stage3,body[data-stage="4"] #stage4,body[data-stage="5"] #stage5,body[data-stage="6"] #stage6,body[data-stage="7"] #stage7,body[data-stage="8"] #stage7,body[data-stage="9"] #stage9,body[data-stage="10"] #stage7,body[data-stage="11"] #stage11,body[data-stage="12"] #stage12,body[data-stage="13"] #stage13,body[data-stage="14"] #stage14{display:block}
 .tmsel{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}
 .tmsel .grp{display:inline-flex;gap:4px}
 .tmwrap{position:relative;margin-top:6px}
@@ -231,6 +231,8 @@ button{background:var(--accent);border-radius:8px}button.sec{background:#f1f5f9;
   <button data-s="12" data-m="c"><b>10</b>브릿지</button>
   <button data-s="11" data-m="c"><b>11</b>Appendix</button>
   <button data-s="13" data-m="c"><b>12</b>트리맵</button>
+  <span class="ngrp">🥛 원유</span>
+  <button data-s="14"><b>13</b>원유사용량 점검</button>
   <span id="bdgP" hidden></span>
 </nav>
 <main>
@@ -367,6 +369,32 @@ button{background:var(--accent);border-radius:8px}button.sec{background:#f1f5f9;
     <div class="tmwrap" id="tmWrap"></div>
     <div class="help" id="tmNote" style="margin-top:6px"></div>
     <div class="tw" id="tmTbl" style="margin-top:10px"></div>
+  </div>
+</section>
+
+<section id="stage14" class="stg">
+  <div class="card" style="padding:14px 18px">
+    <h2>🥛 원유사용량 점검 <small>단위 톤/일 · 위 손익 자료와 별개로 여기에 따로 붙여넣기</small></h2>
+    <div class="help">원유 로우 머리글(연도·월·부문·팀·채널·SKU·SKU명·대분류·소분류·<b>원유사용량</b>)부터 끝까지 복사 → 붙여넣기 → 「원유 로우 읽기」. 손익 로우 전체(원유사용량 열 포함)를 붙여도 돼요. 원유사용량은 <b>소수점 다 보이게</b> 해서 복사하세요 (화면 값 그대로 들어옴).</div>
+    <textarea id="mkRaw" spellcheck="false" style="height:70px" placeholder="원유 로우 붙여넣기 (Ctrl+V)"></textarea>
+    <div class="row"><button id="mkGo">원유 로우 읽기</button><button class="sec" id="mkClr">🗑 원유 자료 지우기</button><label class="muted" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="mkNew"> 신제품(MKT…신제품) 포함</label><span class="muted" id="mkInfo"></span></div>
+  </div>
+  <div class="card" style="padding:14px 18px">
+    <h2>① 원유 사용량 비교 <small>27년 사용량 = 27년 계획 + 26년 Gap − 26년 외부판매 · 노란 칸 입력 (엑셀에서 1~12월 한 줄 복사 → 1월 칸에 붙여넣기 가능)</small></h2>
+    <div class="row" style="margin-top:0"><button class="sec" id="mkCp1">📋 표 복사</button><span class="muted" id="mkNote1"></span></div>
+    <div class="tw" id="mkT1"></div>
+    <div class="help" id="mkSum1" style="margin-top:6px"></div>
+  </div>
+  <div class="card" style="padding:14px 18px">
+    <h2>② 어디서 늘고 줄었나 <small>월평균 톤/일 · 행 이름 클릭 = 한 단계 아래 · 기간 = 고른 월 평균</small></h2>
+    <div class="row" id="mkSel" style="margin-top:0"></div>
+    <div class="crumb" id="mkCrumb"></div>
+    <div class="tw" id="mkT2"></div>
+    <div id="mkChart" style="margin-top:10px"></div>
+  </div>
+  <div class="card" style="padding:14px 18px">
+    <h2>③ 점검 <small>마이너스 값 · 신규/종료 SKU</small></h2>
+    <div id="mkChk"></div>
   </div>
 </section>
 
@@ -614,6 +642,7 @@ function mkey(name) {
   const n = cl(name).replace(/^(합계|평균|개수|최대|최소|Sum of)\s*[:：]?\s*/i, "").replace(/\s/g, "");
   if (!n) return { k: null, n: "(빈칸)" };
   if (/율|률|%|비중|구성비|2$/.test(n)) return { k: null, n, rate: true };
+  if (/^(수량|원유)/.test(n)) return { k: null, n, rate: true };   // 수량·원유함량·원유사용량 = 손익 분석엔 안 씀 (13 원유사용량 점검 탭 전용) → 구분 열로 읽지 않게 무시
   if (/^(총매출|매출액?|GrossRevenue)$/i.test(n)) return { k: "S", n };
   if (/^(매출)?차감(액)?$/.test(n)) return { k: "D", n };
   if (/^(매출)?D\/?C(액|금액)?$/i.test(n)) return { k: "Q", n };
@@ -3545,7 +3574,7 @@ function renderAll() { renderSum(); renderTbl(); renderIns(); renderPz(); RPT.da
 function updateKpi() {
   const box = $("#kpiBar"); if (!box) return;
   const s = document.body.dataset.stage;
-  if (!D || s == 1 || s == 6 || s == 7 || s == 8 || s == 9 || s == 10 || s == 11 || s == 12 || s == 13) { box.hidden = true; return; }
+  if (!D || s == 1 || s == 6 || s == 7 || s == 8 || s == 9 || s == 10 || s == 11 || s == 12 || s == 13 || s == 14) { box.hidden = true; return; }
   const F = s == 2 ? ST.sum.filt : s == 3 ? ST.filt : ST.ins.filt;
   const fk = Object.keys(F || {}).filter(k => F[k] && !(Array.isArray(F[k]) && !F[k].length)).map(Number).sort((a, b) => a - b);
   const Ls = D.leaves.filter(L => passF(L, F || {}));
@@ -3757,6 +3786,193 @@ function makeSample() {
   }
   return out.join("\n");
 }
+
+/* ---------- 13 원유사용량 점검 (2026-12-14) ----------
+   원유 로우(연도·월·부문·팀·채널·SKU·SKU명·대분류·소분류·원유사용량, 톤/일) 따로 붙여넣기 → 손익 자료(D)와 무관
+   ① 사용자 비교표: 26 Gap = 낙농실적 − 사용량 / 26 잉여 = 집유 − 외부판매 − 낙농실적
+                    27 Gap반영 = 27 계획 + 26 Gap − 26 외부판매 / 27 잉여 = 27 집유 − Gap반영 (사용자 수식 그대로)
+   ② 드릴다운 = 고른 월의 월평균(톤/일) · 신제품(대분류에 '신제품') 기본 포함, 체크 풀면 제외 */
+let MK = null;
+const MKS = { path: [], ms: null, srt: "d" };
+const MKI = (() => { try { return JSON.parse(localStorage.getItem("cc2_milkIn") || "null") || {}; } catch (e) { return {}; } })();
+// 처음 값 = 사용자 2026-12-14 비교표 (26년 1~10월 실적, 27년 집유 계획)
+const MKI_DEF = { c0: [595.6, 605.7, 619.1, 622.4, 612.9, 591, 552.1, 551.5, 554.5, 550.9, null, null], e0: [2.1, 1.8, 2.7, 2.3, 2.5, 2, 2, 1.9, 2.1, 17, null, null],
+  n0: [519.1, 509.4, 536.6, 533.9, 536.6, 530.3, 556.2, 541.1, 542.7, 514.8, null, null], c1: [592.6, 598.9, 610.1, 617.5, 607.8, 585.3, 549.1, 532.7, 552.7, 570.3, 575.5, 585.1] };
+["c0", "e0", "n0", "c1"].forEach(k => { if (!Array.isArray(MKI[k])) MKI[k] = MKI_DEF[k].slice(); });
+const mkSaveIn = () => { try { localStorage.setItem("cc2_milkIn", JSON.stringify(MKI)); } catch (e) { } };
+$("#mkNew").checked = localStorage.getItem("cc2_milkNew") !== "0";   // 기본 = 신제품 포함 (사용자 확정 2026-12-14)
+function mkParse(text) {
+  const L = text.replace(/\r/g, "").split("\n");
+  let hi = -1, H = null;
+  for (let i = 0; i < Math.min(L.length, 40); i++) { const h = L[i].split("\t").map(cl); if (h.some(x => /^(연도|년도|연|년)$/.test(x)) && h.some(x => /^월$/.test(x)) && h.some(x => /원유\s*사용량/.test(x))) { hi = i; H = h; break; } }
+  if (hi < 0) throw new Error("머리글(연도·월·…·원유사용량)을 못 찾았어요. 머리글 줄부터 복사해 주세요.");
+  const at = re => H.findIndex(x => re.test(x));
+  const yc = at(/^(연도|년도|연|년)$/), mc = at(/^월$/), vc = at(/원유\s*사용량/);
+  const DN = [["부문", /^부문/], ["팀", /^팀/], ["채널", /^채널/], ["대분류", /대분류|대카테고리/], ["소분류", /소분류|소카테고리/], ["세분류", /세분류|세카테고리/]];
+  const dI = [], dims = [];
+  DN.forEach(([n, re]) => { const j = at(re); if (j >= 0) { dI.push(j); dims.push(n); } });
+  const sc = at(/^(SKU|제품번호|제품코드|자재)$/i), sn = at(/^(SKU|제품|자재)\s*명$/i);
+  if (sc >= 0 || sn >= 0) dims.push("SKU");
+  const bigK = dims.indexOf("대분류");
+  const pool = [], pix = new Map(), P = s => { let i = pix.get(s); if (i == null) { i = pool.length; pool.push(s); pix.set(s, i); } return i; };
+  const yrs = [], yix = new Map();
+  const n = L.length - hi - 1, Y = new Int8Array(n), Mo = new Int8Array(n), V = new Float64Array(n), Dm = dims.map(() => new Int32Array(n));
+  let k = 0, bad = 0;
+  for (let i = hi + 1; i < L.length; i++) {
+    if (!L[i].trim()) continue;
+    const r = L[i].split("\t");
+    const y = cl(r[yc]), m = parseInt(cl(r[mc]).replace(/\D/g, "")); if (!y || !(m >= 1 && m <= 12)) { bad++; continue; }
+    const v = num(r[vc]); if (v == null) { bad++; continue; }
+    let yi = yix.get(y); if (yi == null) { yi = yrs.length; yrs.push(y); yix.set(y, yi); }
+    Y[k] = yi; Mo[k] = m; V[k] = v;
+    dI.forEach((j, q) => Dm[q][k] = P(cl(r[j])));
+    if (sc >= 0 || sn >= 0) Dm[dims.length - 1][k] = P([sc >= 0 ? cl(r[sc]) : "", sn >= 0 ? cl(r[sn]) : ""].filter(Boolean).join(" "));
+    k++;
+  }
+  // 연도 순서 정렬 (26년 → 27년)
+  const yo = yrs.map((y, i) => [parseInt(y.replace(/\D/g, "")) || 0, i]).sort((a, b) => a[0] - b[0]), remap = new Int8Array(yrs.length);
+  yo.forEach(([, i], j) => remap[i] = j);
+  for (let i = 0; i < k; i++) Y[i] = remap[Y[i]];
+  return { yrs: yo.map(([, i]) => yrs[i]), dims, pool, y: Y.slice(0, k), m: Mo.slice(0, k), v: V.slice(0, k), d: Dm.map(a => a.slice(0, k)), bigK, bad };
+}
+function mkIsNew(X) { const b = X.bigK; if (b < 0) return () => false; const nw = new Set(); X.pool.forEach((s, i) => { if (/신제품/.test(s)) nw.add(i); }); return i => nw.has(X.d[b][i]); }
+function mkUse() { const X = MK, inc = $("#mkNew").checked, isN = mkIsNew(X); return i => inc || !isN(i); }
+const mkF = (v, d) => v == null || !isFinite(v) ? "" : v.toLocaleString("ko-KR", { minimumFractionDigits: d, maximumFractionDigits: d });
+const mkA = v => v == null ? "" : Math.abs(v) >= 10 ? mkF(v, 1) : Math.abs(v) >= 1 ? mkF(v, 2) : mkF(v, 3);
+// 월별 합 [연도][월] (필터 fn)
+function mkMonthly(ok) { const X = MK, T = [Array(13).fill(0), Array(13).fill(0)], has = [Array(13).fill(false), Array(13).fill(false)]; for (let i = 0; i < X.v.length; i++) { const y = X.y[i]; if (y > 1 || !ok(i)) continue; T[y][X.m[i]] += X.v[i]; has[y][X.m[i]] = true; } return { T, has }; }
+function mkTable1() {
+  if (!MK) return { html: "", aoa: [], sum: "" };
+  const use = mkUse(), { T, has } = mkMonthly(use), y0 = MK.yrs[0] || "", y1 = MK.yrs[1] || "";
+  const M = [...Array(12)].map((_, j) => j + 1);
+  const G = (a, m) => a[m - 1] == null || a[m - 1] === "" ? null : +a[m - 1];
+  const U0 = m => has[0][m] ? T[0][m] : null, U1 = m => has[1][m] ? T[1][m] : null;
+  const gap = m => G(MKI.n0, m) != null && U0(m) != null ? G(MKI.n0, m) - U0(m) : null;
+  const s0 = m => G(MKI.c0, m) != null && G(MKI.n0, m) != null ? G(MKI.c0, m) - (G(MKI.e0, m) || 0) - G(MKI.n0, m) : null;
+  const g1 = m => U1(m) != null && gap(m) != null ? U1(m) + gap(m) - (G(MKI.e0, m) || 0) : null;
+  const s1 = m => G(MKI.c1, m) != null && g1(m) != null ? G(MKI.c1, m) - g1(m) : null;
+  const dd = m => s0(m) != null && s1(m) != null ? s1(m) - s0(m) : null;
+  const R0 = v => v == null ? "" : Math.round(v).toLocaleString("ko-KR");
+  const neg = v => v != null && Math.round(v) < 0 ? ' style="color:#dc2626"' : "";
+  const inp = k => M.map(m => `<td style="background:#fff8db;padding:0"><input data-mki="${k}.${m}" value="${MKI[k][m - 1] ?? ""}" style="width:100%;min-width:52px;border:0;background:transparent;text-align:right;padding:4px 6px;font:inherit"></td>`).join("");
+  const calc = (f, b) => M.map(m => { const v = f(m); return `<td style="text-align:right${b ? ";font-weight:700" : ""}"${neg(v)}>${R0(v)}</td>`; }).join("");
+  const hd = `<tr><th>연도</th><th colspan="2">구분</th>${M.map(m => `<th>${m}월</th>`).join("")}</tr>`;
+  const sk = "background:#e8f1fb";
+  const html = `<table class="mkt1">${hd}
+<tr><td rowspan="6" style="text-align:center;font-weight:700">${esc(y0)}</td><td colspan="2">집유량</td>${inp("c0")}</tr>
+<tr><td colspan="2">외부판매</td>${inp("e0")}</tr>
+<tr><td rowspan="3" style="text-align:center">사용량</td><td>실적+Rolling <small class="muted">(로우)</small></td>${calc(U0)}</tr>
+<tr><td>낙농실적</td>${inp("n0")}</tr>
+<tr><td>Gap <small class="muted">(낙농−사용량)</small></td>${calc(gap)}</tr>
+<tr style="${sk}"><td colspan="2"><b>잉여량</b></td>${calc(s0, 1)}</tr>
+<tr><td rowspan="4" style="text-align:center;font-weight:700">${esc(y1)}</td><td colspan="2">집유량</td>${inp("c1")}</tr>
+<tr><td rowspan="2" style="text-align:center">사용량</td><td>${esc(y1)} 계획 <small class="muted">(로우)</small></td>${calc(U1)}</tr>
+<tr><td>Gap 반영 <small class="muted">(판매량 제외)</small></td>${calc(g1)}</tr>
+<tr style="${sk}"><td colspan="2"><b>잉여량</b></td>${calc(s1, 1)}</tr>
+<tr style="background:#fde8e1"><td style="text-align:center;font-weight:700">증감</td><td colspan="2"><b>잉여량</b></td>${calc(dd, 1)}</tr></table>`;
+  const both = M.filter(m => s0(m) != null && s1(m) != null);
+  let sum = "";
+  if (both.length) { const a0 = both.reduce((s, m) => s + s0(m), 0) / both.length, a1 = both.reduce((s, m) => s + s1(m), 0) / both.length;
+    sum = `→ ${both[0]}~${both[both.length - 1]}월${both.length !== both[both.length - 1] - both[0] + 1 ? `(${both.join("·")}월)` : ""} 비교 잉여량 (${esc(y0)} ${mkF(a0, 1)}톤/일), (${esc(y1)} ${mkF(a1, 1)}톤/일) : Gap ${a1 - a0 >= 0 ? "+" : ""}${mkF(a1 - a0, 1)}톤/일 ${a1 - a0 < 0 ? "감소" : "증가"}`; }
+  else sum = "노란 칸(집유량·외부판매·낙농실적)을 넣으면 잉여량이 계산돼요.";
+  const rowsA = [["연도", "구분", "", ...M.map(m => m + "월")],
+    [y0, "집유량", "", ...M.map(m => G(MKI.c0, m) ?? "")], [y0, "외부판매", "", ...M.map(m => G(MKI.e0, m) ?? "")], [y0, "사용량", "실적+Rolling", ...M.map(m => U0(m) ?? "")], [y0, "사용량", "낙농실적", ...M.map(m => G(MKI.n0, m) ?? "")], [y0, "사용량", "Gap", ...M.map(m => gap(m) ?? "")], [y0, "잉여량", "", ...M.map(m => s0(m) ?? "")],
+    [y1, "집유량", "", ...M.map(m => G(MKI.c1, m) ?? "")], [y1, "사용량", y1 + " 계획", ...M.map(m => U1(m) ?? "")], [y1, "사용량", "Gap 반영", ...M.map(m => g1(m) ?? "")], [y1, "잉여량", "", ...M.map(m => s1(m) ?? "")],
+    ["증감", "잉여량", "", ...M.map(m => dd(m) ?? "")]];
+  return { html, aoa: rowsA, sum };
+}
+function mkLevels() { return MK.dims.map((n, k) => ({ n, k })); }
+function mkTable2() {
+  const X = MK, use = mkUse(), lv = mkLevels(), P = MKS.path.slice(0, lv.length - 1); MKS.path = P;
+  const k = P.length, dk = lv[k].k;
+  const ms = MKS.ms, msSet = new Set(ms), nm = ms.length || 1;
+  const pIdx = P.map(s => X.pool.indexOf(s));
+  const A = new Map(); let t0 = 0, t1 = 0;
+  for (let i = 0; i < X.v.length; i++) {
+    const y = X.y[i]; if (y > 1 || !msSet.has(X.m[i]) || !use(i)) continue;
+    let ok = true; for (let q = 0; q < k; q++) if (X.d[q][i] !== pIdx[q]) { ok = false; break; } if (!ok) continue;
+    const g = X.d[dk][i]; let o = A.get(g); if (!o) { o = [0, 0]; A.set(g, o); } o[y] += X.v[i]; if (y) t1 += X.v[i]; else t0 += X.v[i];
+  }
+  const rows = [...A.entries()].map(([g, o]) => ({ n: X.pool[g], a: o[0] / nm, b: o[1] / nm }));
+  const T = { n: "합계", a: t0 / nm, b: t1 / nm }, dT = T.b - T.a;
+  const sk = { d: r => -Math.abs(r.b - r.a), b: r => -r.b, a: r => -r.a, n: r => r.n };
+  rows.sort((p, q) => { const f = sk[MKS.srt] || sk.d, x = f(p), y = f(q); return typeof x === "string" ? x.localeCompare(y) : x - y; });
+  const gr = r => r.a > 0 ? (r.b / r.a - 1) * 100 : null;
+  const last = k === lv.length - 1;
+  const tr = (r, tot) => { const d = r.b - r.a, g = gr(r); const tag = !tot && r.a === 0 && r.b !== 0 ? ' <span class="muted">(신규)</span>' : !tot && r.b === 0 && r.a !== 0 ? ' <span class="muted">(종료)</span>' : "";
+    return `<tr${tot ? ' style="font-weight:700;background:#f1f5f9"' : ""}><td>${tot || last ? esc(r.n) : `<a href="#" data-mkd="${esc(r.n)}">${esc(r.n)}</a>`}${tag}</td><td class="n">${mkA(r.a)}</td><td class="n">${mkA(r.b)}</td><td class="n"${d < 0 ? ' style="color:#dc2626"' : ""}>${d >= 0 ? "+" : ""}${mkA(d)}</td><td class="n">${g == null ? "" : (g >= 0 ? "+" : "") + mkF(g, 1) + "%"}</td><td class="n">${T.b ? mkF(r.b / T.b * 100, 1) + "%" : ""}</td><td class="n">${!tot && dT ? mkF(d / dT * 100, 0) + "%" : ""}</td></tr>`; };
+  const y0 = X.yrs[0] || "", y1 = X.yrs[1] || "";
+  const th = (key, t) => `<th data-mks="${key}" style="cursor:pointer">${t}${MKS.srt === key ? " ▼" : ""}</th>`;
+  const html = `<table class="mkt2"><tr>${th("n", esc(lv[k].n))}${th("a", esc(y0))}${th("b", esc(y1))}${th("d", "증감")}<th>증감률</th><th>${esc(y1)} 구성비</th><th>증감 기여</th></tr>${tr(T, "합계")}${rows.map(r => tr(r)).join("")}</table>`;
+  const aoa = [[lv[k].n, y0, y1, "증감", "증감률", y1 + " 구성비"], ...[T, ...rows].map(r => [r.n, r.a, r.b, r.b - r.a, gr(r) == null ? "" : gr(r) / 100, T.b ? r.b / T.b : ""])];
+  return { html, aoa, pIdx, k };
+}
+function mkChart(pIdx, k) {
+  const X = MK, use = mkUse();
+  const { T, has } = mkMonthly(i => { if (!use(i)) return false; for (let q = 0; q < k; q++) if (X.d[q][i] !== pIdx[q]) return false; return true; });
+  const M = [...Array(12)].map((_, j) => j + 1), mx = Math.max(1e-9, ...M.flatMap(m => [T[0][m], T[1][m]]));
+  const W = 900, H = 220, pl = 40, pb = 26, bw = (W - pl) / 12;
+  const yv = v => H - pb - Math.max(0, v) / mx * (H - pb - 18);
+  let s = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${W}px;font-size:11px" role="img" aria-label="월별 원유사용량">`;
+  M.forEach((m, j) => { const x = pl + j * bw;
+    [[0, "#94a3b8"], [1, "#0ea5e9"]].forEach(([y, c], q) => { if (!has[y][m]) return; const v = T[y][m], bx = x + 6 + q * (bw - 12) / 2, w = (bw - 14) / 2; s += `<rect x="${bx}" y="${yv(v)}" width="${w}" height="${H - pb - yv(v)}" fill="${c}"><title>${esc(X.yrs[y] || "")} ${m}월 ${mkA(v)}톤/일</title></rect><text x="${bx + w / 2}" y="${yv(v) - 3}" text-anchor="middle" fill="#475569" font-size="9">${mkA(v)}</text>`; });
+    s += `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" fill="#475569">${m}월</text>`; });
+  s += `<line x1="${pl}" x2="${W}" y1="${H - pb}" y2="${H - pb}" stroke="#cbd5e1"/></svg>`;
+  return `<div class="muted" style="font-size:12px"><span style="display:inline-block;width:10px;height:10px;background:#94a3b8"></span> ${esc(X.yrs[0] || "")} &nbsp; <span style="display:inline-block;width:10px;height:10px;background:#0ea5e9"></span> ${esc(X.yrs[1] || "")} · 월별 톤/일 (지금 보는 범위)</div>` + s;
+}
+function mkCheck() {
+  const X = MK, use = mkUse(), sk = X.dims.length - 1, ch = X.dims.indexOf("채널");
+  let nN = 0, nS = 0; const neg = new Map();
+  for (let i = 0; i < X.v.length; i++) if (X.v[i] < 0 && use(i)) { nN++; nS += X.v[i]; const key = (ch >= 0 ? X.pool[X.d[ch][i]] + " · " : "") + X.pool[X.d[sk][i]]; neg.set(key, (neg.get(key) || 0) + X.v[i]); }
+  const S = new Map();
+  for (let i = 0; i < X.v.length; i++) { if (X.y[i] > 1 || !use(i)) continue; const g = X.d[sk][i]; let o = S.get(g); if (!o) { o = [0, 0]; S.set(g, o); } o[X.y[i]] += X.v[i]; }
+  const NW = [], EN = [];
+  S.forEach((o, g) => { if (Math.abs(o[0]) < 1e-12 && Math.abs(o[1]) > 1e-12) NW.push([X.pool[g], o[1] / 12]); else if (Math.abs(o[1]) < 1e-12 && Math.abs(o[0]) > 1e-12) EN.push([X.pool[g], o[0] / 12]); });
+  NW.sort((a, b) => b[1] - a[1]); EN.sort((a, b) => b[1] - a[1]);
+  const negT = [...neg.entries()].sort((a, b) => a[1] - b[1]).slice(0, 10);
+  const li = (a, f) => a.length ? `<div class="tw" style="margin-top:4px"><table class="mkt2"><tr><th>항목</th><th>${f}</th></tr>${a.map(([n, v]) => `<tr><td>${esc(n)}</td><td class="n">${mkA(v)}</td></tr>`).join("")}</table></div>` : `<div class="muted">없음</div>`;
+  return `<div style="display:grid;grid-template-columns:minmax(0,1fr);gap:14px">
+<div><b>➖ 마이너스 값</b> <span class="muted">${nN.toLocaleString()}행 · 합 ${mkA(nS)}</span> <span class="muted">(반품 등 · 채널·SKU별 TOP10)</span>${li(negT, "합(월 합산)")}</div>
+<div><b>🆕 신규 SKU</b> <span class="muted">${esc(X.yrs[0] || "")} 0 → ${esc(X.yrs[1] || "")} 있음 · ${NW.length}개 (TOP10, 연평균 톤/일)</span>${li(NW.slice(0, 10), "연평균")}</div>
+<div><b>⛔ 종료 SKU</b> <span class="muted">${esc(X.yrs[1] || "")} 0 · ${EN.length}개 (TOP10)</span>${li(EN.slice(0, 10), "연평균")}</div></div>`;
+}
+let MK_T1 = null, MK_T2 = null;
+function renderMk() {
+  if (!MK) { $("#mkT1").innerHTML = '<div class="muted">원유 로우를 먼저 붙여넣어 주세요.</div>'; ["#mkT2", "#mkChart", "#mkChk", "#mkSel", "#mkCrumb"].forEach(s => $(s).innerHTML = ""); $("#mkSum1").textContent = ""; return; }
+  const X = MK, isN = mkIsNew(X); let nv = 0; for (let i = 0; i < X.v.length; i++) if (isN(i)) nv += X.v[i];
+  $("#mkInfo").textContent = `${X.v.length.toLocaleString()}행 · ${X.yrs.join(" / ")} · 신제품 사용량 ${mkA(nv)} (월 합)${$("#mkNew").checked ? " 포함" : " 제외"}${X.bad ? ` · 읽지 못한 줄 ${X.bad}` : ""}`;
+  MK_T1 = mkTable1(); $("#mkT1").innerHTML = MK_T1.html; $("#mkSum1").textContent = MK_T1.sum;
+  const have = [...Array(12)].map((_, j) => j + 1).filter(m => { for (let i = 0; i < X.v.length; i++) if (X.m[i] === m) return true; return false; });
+  if (!MKS.ms) MKS.ms = have.slice();
+  $("#mkSel").innerHTML = `<span class="muted">기간(월평균)</span> ${[...Array(12)].map((_, j) => j + 1).map(m => `<button class="${MKS.ms.includes(m) ? "on" : "sec"}" data-mkm="${m}" style="padding:3px 8px">${m}월</button>`).join("")} <button class="sec" data-mkm="all" style="padding:3px 8px">전체</button>`;
+  const lv = mkLevels();
+  $("#mkCrumb").innerHTML = [`<a href="#" data-mkp="0">전체</a>`, ...MKS.path.map((p, i) => `<a href="#" data-mkp="${i + 1}">${esc(p)}</a>`)].join(" ▸ ") + ` <span class="muted">· 지금 단위: ${esc(lv[Math.min(MKS.path.length, lv.length - 1)].n)}</span>`;
+  MK_T2 = mkTable2(); $("#mkT2").innerHTML = MK_T2.html + `<div class="row" style="margin-top:6px"><button class="sec" id="mkCp2">📋 표 복사</button></div>`;
+  $("#mkChart").innerHTML = mkChart(MK_T2.pIdx, MK_T2.k);
+  $("#mkChk").innerHTML = mkCheck();
+}
+$("#mkGo").onclick = async () => {
+  const t = $("#mkRaw").value; if (!t.trim()) { toast("원유 로우를 붙여넣어 주세요"); return; }
+  try { MK = mkParse(t); } catch (e) { alert(e.message); return; }
+  MKS.path = []; MKS.ms = null; $("#mkRaw").value = "";
+  await idb.set("milk", MK); renderMk(); toast("원유 로우 " + MK.v.length.toLocaleString() + "행 읽음 · 이 PC에 저장");
+};
+$("#mkClr").onclick = async () => { if (!confirm("원유 로우를 지울까요? (노란 칸 입력값은 남아요)")) return; MK = null; await idb.del("milk"); renderMk(); };
+$("#mkNew").onchange = () => { localStorage.setItem("cc2_milkNew", $("#mkNew").checked ? "1" : "0"); renderMk(); };
+$("#mkCp1").onclick = () => { if (MK_T1) copyText(MK_T1.aoa.map(r => r.join("\t")).join("\n")); };
+document.addEventListener("click", e => {
+  if (!e.target.closest || !e.target.closest("#stage14")) return;
+  const d = e.target.closest("[data-mkd]"); if (d) { e.preventDefault(); MKS.path.push(d.dataset.mkd); renderMk(); return; }
+  const p = e.target.closest("[data-mkp]"); if (p) { e.preventDefault(); MKS.path = MKS.path.slice(0, +p.dataset.mkp); renderMk(); return; }
+  const s = e.target.closest("[data-mks]"); if (s) { MKS.srt = s.dataset.mks; renderMk(); return; }
+  const m = e.target.closest("[data-mkm]"); if (m) { const v = m.dataset.mkm; if (v === "all") MKS.ms = [...Array(12)].map((_, j) => j + 1); else { const x = +v, i = MKS.ms.indexOf(x); if (i >= 0) { if (MKS.ms.length > 1) MKS.ms.splice(i, 1); } else MKS.ms.push(x); MKS.ms.sort((a, b) => a - b); } renderMk(); return; }
+  if (e.target.id === "mkCp2" && MK_T2) copyText(MK_T2.aoa.map(r => r.join("\t")).join("\n"));
+});
+// 노란 칸 입력: 바뀌면 저장·재계산 / 엑셀 한 줄(탭 구분) 붙여넣으면 그 달부터 오른쪽으로 채움
+document.addEventListener("change", e => { const t = e.target.closest && e.target.closest("[data-mki]"); if (!t) return; const [k, m] = t.dataset.mki.split("."); const v = num(t.value); MKI[k][+m - 1] = t.value.trim() === "" || v == null ? null : v; mkSaveIn(); renderMk(); });
+document.addEventListener("paste", e => { const t = e.target.closest && e.target.closest("[data-mki]"); if (!t) return; const s = (e.clipboardData || window.clipboardData).getData("text"); if (!/[\t\n]/.test(s.trim())) return; e.preventDefault(); const [k, m] = t.dataset.mki.split("."); const vals = s.replace(/\r/g, "").split("\n").filter(x => x.trim())[0].split("\t"); vals.forEach((x, j) => { const mm = +m + j; if (mm > 12) return; const v = num(x); MKI[k][mm - 1] = cl(x) === "" || v == null ? null : v; }); mkSaveIn(); renderMk(); });
+{ const _ss = setStage; setStage = function (s) { _ss(s); if (s == 14) { document.querySelectorAll("#stages button").forEach(b => b.classList.toggle("on", b.dataset.s == 14)); const mb = $("#modeBar"); if (mb) mb.hidden = true; const kb = $("#kpiBar"); if (kb) kb.hidden = true; renderMk(); } }; }
+idb.get("milk").then(x => { if (x && x.v) { MK = x; if (document.body.dataset.stage == 14) renderMk(); } });
 
 /* ---------- 시작 ---------- */
 (async () => {
