@@ -393,7 +393,7 @@ button{background:var(--accent);border-radius:8px}button.sec{background:#f1f5f9;
     <div id="mkChart" style="margin-top:10px"></div>
   </div>
   <div class="card" style="padding:14px 18px">
-    <h2>③ 점검 <small>마이너스 값 · 신규/종료 SKU</small></h2>
+    <h2>③ 점검 <small>마이너스 값</small></h2>
     <div id="mkChk"></div>
   </div>
 </section>
@@ -3924,18 +3924,38 @@ function mkCheck() {
   const X = MK, use = mkUse(), sk = X.dims.length - 1, ch = X.dims.indexOf("채널");
   let nN = 0, nS = 0; const neg = new Map();
   for (let i = 0; i < X.v.length; i++) if (X.v[i] < 0 && use(i)) { nN++; nS += X.v[i]; const key = (ch >= 0 ? X.pool[X.d[ch][i]] + " · " : "") + X.pool[X.d[sk][i]]; neg.set(key, (neg.get(key) || 0) + X.v[i]); }
-  const S = new Map();
-  for (let i = 0; i < X.v.length; i++) { if (X.y[i] > 1 || !use(i)) continue; const g = X.d[sk][i]; let o = S.get(g); if (!o) { o = [0, 0]; S.set(g, o); } o[X.y[i]] += X.v[i]; }
-  const NW = [], EN = [];
-  S.forEach((o, g) => { if (Math.abs(o[0]) < 1e-12 && Math.abs(o[1]) > 1e-12) NW.push([X.pool[g], o[1] / 12]); else if (Math.abs(o[1]) < 1e-12 && Math.abs(o[0]) > 1e-12) EN.push([X.pool[g], o[0] / 12]); });
-  NW.sort((a, b) => b[1] - a[1]); EN.sort((a, b) => b[1] - a[1]);
   const negT = [...neg.entries()].sort((a, b) => a[1] - b[1]).slice(0, 10);
   const li = (a, f) => a.length ? `<div class="tw" style="margin-top:4px"><table class="mkt2"><tr><th>항목</th><th>${f}</th></tr>${a.map(([n, v]) => `<tr><td>${esc(n)}</td><td class="n">${mkA(v)}</td></tr>`).join("")}</table></div>` : `<div class="muted">없음</div>`;
-  return `<div style="display:grid;grid-template-columns:minmax(0,1fr);gap:14px">
-<div><b>➖ 마이너스 값</b> <span class="muted">${nN.toLocaleString()}행 · 합 ${mkA(nS)}</span> <span class="muted">(반품 등 · 채널·SKU별 TOP10)</span>${li(negT, "합(월 합산)")}</div>
-<div><b>🆕 신규 SKU</b> <span class="muted">${esc(X.yrs[0] || "")} 0 → ${esc(X.yrs[1] || "")} 있음 · ${NW.length}개 (TOP10, 연평균 톤/일)</span>${li(NW.slice(0, 10), "연평균")}</div>
-<div><b>⛔ 종료 SKU</b> <span class="muted">${esc(X.yrs[1] || "")} 0 · ${EN.length}개 (TOP10)</span>${li(EN.slice(0, 10), "연평균")}</div></div>`;
+  return `<div><b>➖ 마이너스 값</b> <span class="muted">${nN.toLocaleString()}행 · 합 ${mkA(nS)}</span> <span class="muted">(반품 등 · 채널·SKU별 TOP10)</span>${li(negT, "합(월 합산)")}</div>`;
 }
+// SKU 증감 분해 (② 지금 보는 범위·기간): 신규 + 증가 + 감소 + 종료 = 전체 증감 → 빠진 것(감소·종료)도 한눈에
+const MKG = { open: { nw: 1, up: 1, dn: 1, en: 1 }, n: 15 };
+function mkSkuSplit(pIdx, k) {
+  const X = MK, use = mkUse(), sk = X.dims.length - 1, smI = X.dims.indexOf("소분류"), msSet = new Set(MKS.ms), nm = MKS.ms.length || 1;
+  const S = new Map();
+  for (let i = 0; i < X.v.length; i++) {
+    const y = X.y[i]; if (y > 1 || !msSet.has(X.m[i]) || !use(i)) continue;
+    let ok = true; for (let q = 0; q < k; q++) if (X.d[q][i] !== pIdx[q]) { ok = false; break; } if (!ok) continue;
+    const g = X.d[sk][i]; let o = S.get(g); if (!o) { o = { a: 0, b: 0, sm: smI >= 0 ? X.d[smI][i] : -1 }; S.set(g, o); } if (y) o.b += X.v[i]; else o.a += X.v[i];
+  }
+  const E = 1e-9, G = { nw: [], up: [], dn: [], en: [] };
+  S.forEach((o, g) => { const a = o.a / nm, b = o.b / nm, r = { n: X.pool[g], sm: o.sm >= 0 ? X.pool[o.sm] : "", a, b, d: b - a };
+    if (Math.abs(a) < E && Math.abs(b) < E) return;
+    (Math.abs(a) < E ? G.nw : Math.abs(b) < E ? G.en : r.d >= 0 ? G.up : G.dn).push(r); });
+  G.nw.sort((p, q) => q.d - p.d); G.up.sort((p, q) => q.d - p.d); G.dn.sort((p, q) => p.d - q.d); G.en.sort((p, q) => p.d - q.d);
+  const sum = a => a.reduce((s, r) => s + r.d, 0), tot = ["nw", "up", "dn", "en"].reduce((s, g) => s + sum(G[g]), 0);
+  const y0 = esc(X.yrs[0] || ""), y1 = esc(X.yrs[1] || "");
+  const NM = { nw: "🆕 신규", up: "⬆ 증가", dn: "⬇ 감소", en: "⛔ 종료" }, TIP = { nw: `${y0} 0 → ${y1} 있음`, up: "둘 다 있음 · 늘어남", dn: "둘 다 있음 · 줄어듦", en: `${y1} 0` };
+  const sign = v => `${v >= 0 ? "+" : ""}${mkA(v)}`, red = v => v < 0 ? ' style="color:#dc2626"' : "";
+  const head = `<table class="mkt2" style="max-width:720px"><tr><th>구분</th><th>SKU 수</th><th>증감 (톤/일)</th><th>전체 증감 대비</th></tr>${["nw", "up", "dn", "en"].map(g => `<tr><td title="${TIP[g]}">${NM[g]}</td><td class="n">${G[g].length}</td><td class="n"${red(sum(G[g]))}>${sign(sum(G[g]))}</td><td class="n">${tot ? mkF(sum(G[g]) / Math.abs(tot) * 100, 0) + "%" : ""}</td></tr>`).join("")}<tr style="font-weight:700;background:#f1f5f9"><td>합계</td><td class="n">${S.size}</td><td class="n"${red(tot)}>${sign(tot)}</td><td></td></tr></table>`;
+  const tb = g => { const a = G[g], sh = a.slice(0, MKG.n);
+    return `<div style="min-width:0"><b>${NM[g]}</b> <span class="muted">${a.length}개 · ${sign(sum(a))} · TOP${Math.min(MKG.n, a.length)}</span>${a.length ? `<div class="tw" style="margin-top:4px"><table class="mkt2"><tr><th>SKU</th><th>증감</th><th>${y0}</th><th>${y1}</th><th>소분류</th></tr>${sh.map(r => `<tr><td>${esc(r.n)}</td><td class="n"${red(r.d)}><b>${sign(r.d)}</b></td><td class="n">${mkA(r.a)}</td><td class="n">${mkA(r.b)}</td><td class="muted">${esc(r.sm)}</td></tr>`).join("")}</table></div>` : '<div class="muted">없음</div>'}</div>`; };
+  const aoa = [["구분", "SKU", "소분류", X.yrs[0] || "", X.yrs[1] || "", "증감"], ...["nw", "up", "dn", "en"].flatMap(g => G[g].map(r => [NM[g].replace(/^\S+\s/, ""), r.n, r.sm, r.a, r.b, r.d]))];
+  return { aoa, html: `<h3 style="margin:14px 0 6px;font-size:14px">SKU 증감 분해 <small class="muted" style="font-weight:400">지금 보는 범위·기간 · 신규 + 증가 + 감소 + 종료 = 전체 증감 · 월평균 톤/일</small></h3>${head}
+<div class="row" style="margin:6px 0"><label class="muted">표시 개수 <select data-mkn>${[10, 15, 30, 50, 9999].map(n => `<option value="${n}"${n === MKG.n ? " selected" : ""}>${n === 9999 ? "전부" : "TOP" + n}</option>`).join("")}</select></label><button class="sec" id="mkCp3">📋 SKU 증감 전체 복사</button></div>
+<div style="display:grid;grid-template-columns:minmax(0,1fr);gap:14px">${tb("dn")}${tb("en")}${tb("up")}${tb("nw")}</div>` };
+}
+let MK_T3 = null;
 let MK_T1 = null, MK_T2 = null;
 function renderMk() {
   if (!MK) { $("#mkT1").innerHTML = '<div class="muted">원유 로우를 먼저 붙여넣어 주세요.</div>'; ["#mkT2", "#mkChart", "#mkChk", "#mkSel", "#mkCrumb"].forEach(s => $(s).innerHTML = ""); $("#mkSum1").textContent = ""; return; }
@@ -3948,7 +3968,8 @@ function renderMk() {
   const lv = mkLevels();
   $("#mkCrumb").innerHTML = [`<a href="#" data-mkp="0">전체</a>`, ...MKS.path.map((p, i) => `<a href="#" data-mkp="${i + 1}">${esc(p)}</a>`)].join(" ▸ ") + ` <span class="muted">· 지금 단위: ${esc(lv[Math.min(MKS.path.length, lv.length - 1)].n)}</span>`;
   MK_T2 = mkTable2(); $("#mkT2").innerHTML = MK_T2.html + `<div class="row" style="margin-top:6px"><button class="sec" id="mkCp2">📋 표 복사</button></div>`;
-  $("#mkChart").innerHTML = mkChart(MK_T2.pIdx, MK_T2.k);
+  MK_T3 = mkSkuSplit(MK_T2.pIdx, MK_T2.k);
+  $("#mkChart").innerHTML = MK_T3.html + `<div style="margin-top:14px">${mkChart(MK_T2.pIdx, MK_T2.k)}</div>`;
   $("#mkChk").innerHTML = mkCheck();
 }
 $("#mkGo").onclick = async () => {
@@ -3967,7 +3988,9 @@ document.addEventListener("click", e => {
   const s = e.target.closest("[data-mks]"); if (s) { MKS.srt = s.dataset.mks; renderMk(); return; }
   const m = e.target.closest("[data-mkm]"); if (m) { const v = m.dataset.mkm; if (v === "all") MKS.ms = [...Array(12)].map((_, j) => j + 1); else { const x = +v, i = MKS.ms.indexOf(x); if (i >= 0) { if (MKS.ms.length > 1) MKS.ms.splice(i, 1); } else MKS.ms.push(x); MKS.ms.sort((a, b) => a - b); } renderMk(); return; }
   if (e.target.id === "mkCp2" && MK_T2) copyText(MK_T2.aoa.map(r => r.join("\t")).join("\n"));
+  if (e.target.id === "mkCp3" && MK_T3) copyText(MK_T3.aoa.map(r => r.join("\t")).join("\n"));
 });
+document.addEventListener("change", e => { const s = e.target.closest && e.target.closest("[data-mkn]"); if (!s) return; MKG.n = +s.value; renderMk(); });
 // 노란 칸 입력: 바뀌면 저장·재계산 / 엑셀 한 줄(탭 구분) 붙여넣으면 그 달부터 오른쪽으로 채움
 document.addEventListener("change", e => { const t = e.target.closest && e.target.closest("[data-mki]"); if (!t) return; const [k, m] = t.dataset.mki.split("."); const v = num(t.value); MKI[k][+m - 1] = t.value.trim() === "" || v == null ? null : v; mkSaveIn(); renderMk(); });
 document.addEventListener("paste", e => { const t = e.target.closest && e.target.closest("[data-mki]"); if (!t) return; const s = (e.clipboardData || window.clipboardData).getData("text"); if (!/[\t\n]/.test(s.trim())) return; e.preventDefault(); const [k, m] = t.dataset.mki.split("."); const vals = s.replace(/\r/g, "").split("\n").filter(x => x.trim())[0].split("\t"); vals.forEach((x, j) => { const mm = +m + j; if (mm > 12) return; const v = num(x); MKI[k][mm - 1] = cl(x) === "" || v == null ? null : v; }); mkSaveIn(); renderMk(); });
