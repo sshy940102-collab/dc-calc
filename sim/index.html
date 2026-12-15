@@ -1343,15 +1343,19 @@ function rptData(R) {
   // 당월 실적은 있는데 전월 보관 자료에 없는 채널 (예: 12월부터 대금청구로 넣은 다이소): 전월 실적 = 전월 Rolling × 시간진척
   const Pa = pv && ARC[pv], curAll0 = R.days || R.rows.filter(r => r.day != null);
   const HALF = Pa && Pa.days ? [...new Set(curAll0.map(r => r.ch))].filter(c => c && !Pa.days.some(r => r.ch === c)) : [];
-  const synSel = ST.ch !== "전체" && (isSyn(ST.ch) || HALF.includes(ST.ch)), halfSel = synSel && HALF.includes(ST.ch);
+  // 고른 채널(하나 또는 묶음 — 예: 백화점 5개)이 전부 추정 채널이면 synSel
+  const selL = ST.ch !== "전체" ? [ST.ch] : ST._chs ? [...ST._chs] : null, isHalf = c => HALF.includes(c);
+  const synSel = !!(selL && selL.length && selL.every(c => isSyn(c) || isHalf(c))), halfSel = synSel && selL.every(isHalf);
   let C;
-  if (synSel) { const sv = ST.ch; ST.ch = "전체"; try { C = momCalc(R); } finally { ST.ch = sv; } if (C) C = { ...C, chs: [], cur: [], prv: [], skuC: [], skuP: [] }; }
+  if (synSel) { const sv = { ch: ST.ch, chs: ST._chs }; ST.ch = "전체"; ST._chs = null; try { C = momCalc(R); } finally { ST.ch = sv.ch; ST._chs = sv.chs; } if (C) C = { ...C, chs: [], cur: [], prv: [], skuC: [], skuP: [] }; }
   else C = momCalc(R);
   if (!C) return { err: `<h2>📝 보고서</h2><div class="empty">보관함에 전월(${esc(pv || "?")}) 자료가 없거나 비교할 채널이 없어요 — 전월을 먼저 보관함에 저장해 주세요</div>` };
   if (ST.ch !== "전체" && !synSel && !C.chs.includes(ST.ch)) return { err: `<h2>📝 보고서</h2><div class="empty">${esc(ST.ch)}는 전월 보관 자료가 없어요 (비교 가능 채널: ${C.chs.map(esc).join(", ")})</div>` };
   const { m, pm, y, py } = C, pL = `${pm}월`, cL = `${m}월`;
   const inF = c => ST.ch === "전체" ? !ST._chs || [...ST._chs].some(x => gk(x) === gk(c)) : gk(c) === gk(ST.ch);
-  const chs = C.chs.filter(inF), Ls = chs.length ? chs.map(c => C.L[c]) : Object.values(C.L), Lx = Math.max(...Ls), multiL = new Set(Ls).size > 1;
+  // 추정 채널만 고른 경우 경과일 = 실적 채널들의 가장 흔한 경과일 (한 채널만 하루 더 들어와도 기타 블록이 팀 계와 어긋나지 않게)
+  const modeL = (() => { const f = new Map(); Object.values(C.L).forEach(v => f.set(v, (f.get(v) || 0) + 1)); return [...f].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0][0]; })();
+  const chs = C.chs.filter(inF), Ls = chs.length ? chs.map(c => C.L[c]) : [modeL], Lx = Math.max(...Ls), multiL = new Set(Ls).size > 1;
   const tP = Lx / C.mdP, tC = Lx / C.mdC;
   const GD = goalData();
   RPT_SYNX = new Set([...SYN, ...HALF].map(gk)); let gP, gC; try { gP = rptGoal(GD, py, pm); gC = rptGoal(GD, y, m); } finally { RPT_SYNX = null; }
@@ -1430,7 +1434,7 @@ function rptData(R) {
   else L2 = `2. Rolling 대비 Gap(백만) : ${cL} Rolling 없음 · 現 추세예상 매출 ${mil1(fc.s)} / 공헌이익 ${mil1(fc.cm)}`;
   const synLab = `Rolling 추정(${synIn.map(shortLab).join("·")})`;
   const halfLab = `전월 Rolling 추정(${halfIn.map(shortLab).join("·")})`;
-  const L = [...(synSel ? [halfSel ? `※ 전월 보관 자료 없는 채널: 전월 실적 = ${pL} Rolling ÷ 월일수 × 경과일 (Rolling 100% 달성 가정)` : `※ 실적 미집계 채널: 실적 = Rolling ÷ 월일수 × 경과일 (Rolling 100% 달성 가정)`] : []),
+  const L = synSel && !halfSel ? [`일자별 매입자료 확인 불가하여 롤링 계획 수준 반영 (${selL.map(c => shortLab(c)).join(", ")} · 실적 = Rolling ÷ 월일수 × 경과일)`] : [...(synSel ? [halfSel ? `※ 전월 보관 자료 없는 채널: 전월 실적 = ${pL} Rolling ÷ 월일수 × 경과일 (Rolling 100% 달성 가정)` : `※ 실적 미집계 채널: 실적 = Rolling ÷ 월일수 × 경과일 (Rolling 100% 달성 가정)`] : []),
     `1. 전월 동기간 대비 Gap(백만, ${per}${MOM.mode === "dow" ? " 동일요일" : ""}) : ${L1}`, ...(synSel ? [] : [`  - 매출 ${gap("sales", dS, true, [{ lab: synLab, r: synIn.length ? r6(syn.dS) : 0 }, { lab: halfLab, r: halfIn.length ? r6(half.dS) : 0 }])}`]), L2];
   // ③ 점검 품목: Rolling SKU 중 진척율 < 시간진척 − 5%p, 부족액(목표×시간진척 − 실적) 큰 순
   const skuAgg = rows => { const mp = new Map(); for (const r of rows || []) { const o = mp.get(r.code) || { name: r.name, s: 0, cm: 0 }; o.s += r.sales || 0; o.cm += r.cm || 0; if (!o.name && r.name) o.name = r.name; mp.set(r.code, o); } return mp; };
@@ -1453,8 +1457,9 @@ function rptData(R) {
   else { if (!gP) warn.push(`${pL} Rolling 목표 없음`); if (!gC) warn.push(`${cL} Rolling 목표 없음`); }
   if (synIn.length && !synSel) warn.push(`실적(매입 로우)이 없는 Rolling 채널 ${synIn.map(esc).join(", ")} → 실적 = Rolling ÷ 월일수 × 경과일로 합계에 포함 (100% 달성 가정)`);
   if (halfIn.length && !synSel) warn.push(`${pL} 보관 자료가 없는 채널 ${halfIn.map(esc).join(", ")} → ${pL} 실적 = ${pL} Rolling ÷ 월일수 × 경과일로 합계에 포함`);
-  if (synSel && halfSel) warn.push(`${esc(ST.ch)}: ${pL} 보관 자료 없음 → ${pL} 실적 = ${pL} Rolling ÷ 월일수 × 경과일 (100% 달성 가정)`);
-  else if (synSel) warn.push(`${esc(ST.ch)}: 실적(매입 로우)이 없는 Rolling 채널 → 실적 = Rolling ÷ 월일수 × 경과일 (100% 달성 가정)`);
+  const selLab = esc(selL ? selL.map(shortLab).join("·") : ST.ch);
+  if (synSel && halfSel) warn.push(`${selLab}: ${pL} 보관 자료 없음 → ${pL} 실적 = ${pL} Rolling ÷ 월일수 × 경과일 (100% 달성 가정)`);
+  else if (synSel) warn.push(`${selLab}: 실적(매입 로우)이 없는 Rolling 채널 → 실적 = Rolling ÷ 월일수 × 경과일 (100% 달성 가정)`);
   if (multiL) warn.push(`채널마다 경과일이 달라요 (${chs.map(c => `${esc(c)} ${C.L[c]}일`).join(", ")}) → 시간진척은 가장 긴 ${Lx}일 기준`);
   if (MOM.mode === "dow") warn.push(`동일요일 기준이라 ${pL} 기간이 ${pm}/${1 + C.off}~${Lx + C.off}이에요 → 진척율은 그 기간 실적 ÷ ${pL} Rolling`);
   if (C.cut) warn.push(`${pL}이 짧아서 기간이 잘렸어요 → '같은 일자' 기준 권장`);
@@ -1469,6 +1474,13 @@ function rptData(R) {
   return { html, tsv: TSV, txt: TXT, C, chs, Lx, tP, tC, RW, pm, m, gP, gC };
 }
 // ---- 보고 양식 (전 채널, 팀별 블록 + 팀 계) ----
+// 보고서 표기 (팀 손보고서 약칭, 2026-12-15) — 없는 채널은 코드 뗀 이름
+const RPT_LAB = { "C1.이마트": "이마트", "C2.롯데마트": "롯데마트", "C4.H기타 메가": "메가마트", "C4.H기타 킴스": "킴스클럽",
+  "D1.농협": "농협", "D2.GS슈퍼": "GSSM", "D3.롯데슈퍼": "L-SM", "D4.이마트에브리": "E-DAY", "D5.익스프레스": "H-EX", "D6.코스트코": "코스트코", "D7.트레이더스": "E-T", "D8.VIC": "롯데맥스", "D9.서원유통": "서원유통", "D12.다이소": "다이소",
+  "E1.CU": "E1.CU", "E2.GS": "E2.GS", "E3.세븐": "E3.세븐", "E4.이마트24": "E4.이마트24" };
+const rptLab = c => RPT_LAB[canonCh(c)] || shortLab(c);
+const rptTeam = t => String(t || "").replace(/^[A-Z]\.\s*/, "");   // "D.SSM" → "SSM"
+const rptEtc = t => ({ Hyper: "H기타", SSM: "S기타", CVS: "C기타" }[rptTeam(t)] || "기타");
 // 블록 = 채널 1개 × 5행 (총매출·비용율·원가율·공헌이익·%), 팀은 목표 파일 '팀구분'(없으면 '전체')
 function rptBlocks(R) {
   const save = { ch: ST.ch, chs: ST._chs }, out = [];
@@ -1481,10 +1493,20 @@ function rptBlocks(R) {
     const [yy, mm] = [all.C.y, all.C.m], SYN = rptSyn(R, yy, mm, all.C.py, all.C.pm);   // 실적 없는 Rolling 채널도 블록으로 (실적 = Rolling 추정)
     const Pa = ARC[prevYm(R.archived || $("#ym").value)], cur0 = R.days || R.rows.filter(r => r.day != null);
     const HALF = Pa && Pa.days ? [...new Set(cur0.map(r => r.ch))].filter(c => c && !Pa.days.some(r => r.ch === c)) : [];
-    for (const c of [...all.C.chs, ...SYN, ...HALF].sort((a, b) => ord(a) - ord(b))) { const t = tm.get(gk(c)) || "전체"; if (!teams.has(t)) teams.set(t, []); teams.get(t).push(c); }
-    for (const [t, cs] of teams) {
-      for (const c of cs) { ST.ch = c; ST._chs = null; out.push({ team: t, lab: shortLab(c), d: rptData(R) }); }
-      ST.ch = "전체"; ST._chs = new Set(cs); out.push({ team: t, lab: "팀 계", tot: true, d: rptData(R) });
+    // 실적 없는 채널(Rolling 추정)은 팀별로 "S기타 / C기타" 한 블록으로 묶어 팀 맨 아래 (2026-12-15 손보고서 양식)
+    const teamOf = c => tm.get(gk(c)) || "전체";
+    const items = [...all.C.chs, ...HALF].map(c => ({ k: c, m: [c], lab: rptLab(c) }));
+    const grp = new Map(); for (const c of SYN) { const t = teamOf(c); if (!grp.has(t)) grp.set(t, []); grp.get(t).push(c); }
+    for (const [t, m] of grp) {
+      const nm = [...new Set(m.map(c => shortLab(c).split(" ")[0]))].join("·");
+      items.push({ k: m[0], m, etc: true, lab: m.length > 1 ? `${rptEtc(t)} (${nm})` : rptLab(m[0]) });
+    }
+    const code = c => { const x = String(c).match(/^([A-Z])(\d+)\./); return x ? (x[1].charCodeAt(0) * 1000 + +x[2]) : 99999; };
+    items.sort((a, b) => (!!a.etc - !!b.etc) || code(a.k) - code(b.k) || ord(a.k) - ord(b.k));
+    for (const it of items) { const t = teamOf(it.m[0]); if (!teams.has(t)) teams.set(t, []); teams.get(t).push(it); }
+    for (const [t, its] of teams) {
+      for (const it of its) { if (it.m.length > 1) { ST.ch = "전체"; ST._chs = new Set(it.m); } else { ST.ch = it.k; ST._chs = null; } out.push({ team: t, lab: it.lab, d: rptData(R) }); }
+      ST.ch = "전체"; ST._chs = new Set(its.flatMap(it => it.m)); out.push({ team: t, lab: "팀 계", tot: true, d: rptData(R) });
     }
     if (teams.size > 1) { ST.ch = "전체"; ST._chs = null; out.push({ team: "전체", lab: "합계", tot: true, d: all }); }
   } finally { ST.ch = save.ch; ST._chs = save.chs; }
@@ -1502,14 +1524,20 @@ function rptRows(d) {
 }
 const xe = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
 const colL = n => { let s = ""; n++; while (n) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
+// 팀별 시트 (2026-12-15 사용자: 팀마다 시트로 관리) — Hyper / SSM / CVS, 시트마다 제목 + 팀 계
 function rptXlsx(R, title) {
-  const B = rptBlocks(R); if (!B || !B.length) return null;
+  const B0 = rptBlocks(R); if (!B0 || !B0.length) return null;
+  const teams = [...new Set(B0.filter(b => b.lab !== "합계").map(b => b.team))];
+  const sheets = teams.map(t => ({ name: (rptTeam(t) || "전체").replace(/[\\\/?*\[\]:]/g, "").slice(0, 31), xml: rptSheetXml(B0.filter(b => b.team === t && b.lab !== "합계"), `■ ${rptTeam(t) ? rptTeam(t) + "팀 " : ""}${title}`) }));
+  return rptZip(sheets, B0);
+}
+function rptSheetXml(B, ttl) {
   const d0 = B[0].d, pm = d0.pm, m = d0.m;
   // 스타일 (cellXfs 순서)
   const S = { def: 0, title: 1, hG: 2, hB: 3, hX: 4, txt: 5, ch: 6, red: 7, num: 8, pct: 9, pp: 10, ppBad: 11, dAmt: 12, dAmtBad: 13, gap: 14, team: 15, unit: 16, tot: 17, numT: 18, pctT: 19 };
   const cells = new Map(), merges = [], rowH = {};
   const put = (r, c, v, s) => cells.set(r * 100 + c, { r, c, v, s });
-  put(0, 0, `■ ${title}`, S.title);
+  put(0, 0, ttl, S.title);
   put(1, 3, `${pm}월`, S.hG); for (let c = 4; c <= 6; c++) put(1, c, "", S.hG); merges.push([1, 3, 1, 6]);
   put(1, 7, `${m}월`, S.hB); for (let c = 8; c <= 10; c++) put(1, c, "", S.hB); merges.push([1, 7, 1, 10]);
   put(1, 12, "(관리원가 기준, 단위 : 백만원, %)", S.unit);
@@ -1518,7 +1546,7 @@ function rptXlsx(R, title) {
   for (const c of [4, 8]) { put(2, c, "現 실적", S.hX); put(2, c + 1, "", S.hX); merges.push([2, c, 2, c + 1]); put(3, c, "실적", S.hX); put(3, c + 1, "진척율", S.hX); }
   rowH[2] = 18; rowH[3] = 18;
   let r = 4, teamStart = 4, curTeam = B[0].team;
-  const closeTeam = (endR) => { if (endR > teamStart) { put(teamStart, 0, curTeam, S.team); for (let i = teamStart + 1; i < endR; i++) put(i, 0, "", S.team); merges.push([teamStart, 0, endR - 1, 0]); } };
+  const closeTeam = (endR) => { if (endR > teamStart) { put(teamStart, 0, rptTeam(curTeam) ? rptTeam(curTeam) + "팀" : curTeam, S.team); for (let i = teamStart + 1; i < endR; i++) put(i, 0, "", S.team); merges.push([teamStart, 0, endR - 1, 0]); } };
   for (const b of B) {
     if (b.d.err != null) continue;
     if (b.tot) { closeTeam(r); }
@@ -1528,7 +1556,7 @@ function rptXlsx(R, title) {
     const nLn = String(b.d.txt || "").split("\n").reduce((t, s) => t + Math.max(1, Math.ceil(s.length / 70)), 0), hh = Math.max(24, Math.ceil(nLn * 12.5 / 5) + 1);
     rows.forEach((x, i) => {
       const R0 = r + i; rowH[R0] = hh;
-      if (T) put(R0, 0, i ? "" : (b.lab === "합계" ? "전체 합계" : `${b.team} 계`), S.team);
+      if (T) put(R0, 0, i ? "" : (b.lab === "합계" ? "전체 합계" : `${rptTeam(b.team) || b.team}팀 계`), S.team);
       put(R0, 1, i === 0 ? b.lab : i === 1 ? `~${b.d.Lx}일` : i === 2 ? b.d.tC : i === 3 ? `${pm}월 ${pct(b.d.tP)}` : "", i === 0 ? (T ? S.tot : S.ch) : i === 1 ? S.red : i === 2 ? S.pct : S.txt);
       put(R0, 2, x.lab, T ? S.tot : S.txt);
       const amt = x.typ === "amt", bad = v => v != null && Math.abs(v) >= 0.0005 && v * x.g < 0;
@@ -1554,6 +1582,10 @@ function rptXlsx(R, title) {
   }
   const W = [8, 10, 8, 8.5, 8.5, 8.5, 10, 8.5, 8.5, 8.5, 10, 9, 95];
   const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${W.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${rowsX.join("")}</sheetData><mergeCells count="${merges.length}">${merges.map(([a, b, c, e]) => `<mergeCell ref="${colL(b)}${a + 1}:${colL(e)}${c + 1}"/>`).join("")}</mergeCells><pageMargins left="0.3" right="0.3" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+  return sheet;
+}
+function rptZip(sheets, B) {
+  const d0 = B[0].d, pm = d0.pm, m = d0.m;
   const bd = `<border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border>`;
   const fill = rgb => `<fill><patternFill patternType="solid"><fgColor rgb="FF${rgb}"/><bgColor indexed="64"/></patternFill></fill>`;
   const xf = (nf, font, fl, b, h, v, wrap) => `<xf numFmtId="${nf}" fontId="${font}" fillId="${fl}" borderId="${b}" xfId="0"${nf ? ' applyNumberFormat="1"' : ""} applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment${h ? ` horizontal="${h}"` : ""} vertical="${v || "center"}"${wrap ? ' wrapText="1"' : ""}/></xf>`;
@@ -1566,12 +1598,12 @@ function rptXlsx(R, title) {
     xf(0, 1, 0, 1, "center", "center", 1), xf(0, 5, 0, 0, "right"), xf(0, 1, 7, 1, "center"), xf(3, 1, 7, 1, "right"), xf(164, 1, 7, 1, "right")];
   const font = (sz, b, rgb) => `<font>${b ? "<b/>" : ""}<sz val="${sz}"/>${rgb ? `<color rgb="FF${rgb}"/>` : ""}<name val="맑은 고딕"/><family val="3"/></font>`;
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="164" formatCode="0.0%"/><numFmt numFmtId="165" formatCode="+0.0&quot;%p&quot;;-0.0&quot;%p&quot;;0.0&quot;%p&quot;"/><numFmt numFmtId="166" formatCode="+#,##0.0;-#,##0.0;0.0"/></numFmts><fonts count="6">${font(9)}${font(9, 1)}${font(9, 1, "FFFFFF")}${font(9, 0, "C00000")}${font(11, 1)}${font(8)}</fonts><fills count="8"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fill("70AD47")}${fill("2F5597")}${fill("D9D9D9")}${fill("FFF2CC")}${fill("FFC7CE")}${fill("F2F2F2")}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>${bd}</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.length}">${xfs.join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
-  const wb = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="보고서" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'보고서'!$1:$4</definedName></definedNames></workbook>`;
-  const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`;
+  const wb = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${xe(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets><definedNames>${sheets.map((s, i) => `<definedName name="_xlnm.Print_Titles" localSheetId="${i}">'${xe(s.name)}'!$1:$4</definedName>`).join("")}</definedNames></workbook>`;
+  const ct = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>${sheets.map((s, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join("")}<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`;
   const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
-  const wrels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+  const wrels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((s, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join("")}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
   const CF = XLSX.CFB, z = CF.utils.cfb_new(), enc = new TextEncoder();
-  [["[Content_Types].xml", ct], ["_rels/.rels", rels], ["xl/workbook.xml", wb], ["xl/_rels/workbook.xml.rels", wrels], ["xl/styles.xml", styles], ["xl/worksheets/sheet1.xml", sheet]].forEach(([p, s]) => CF.utils.cfb_add(z, p, enc.encode(s)));
+  [["[Content_Types].xml", ct], ["_rels/.rels", rels], ["xl/workbook.xml", wb], ["xl/_rels/workbook.xml.rels", wrels], ["xl/styles.xml", styles], ...sheets.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, s.xml])].forEach(([p, s]) => CF.utils.cfb_add(z, p, enc.encode(s)));
   CF.utils.cfb_del(z, "\u0001Sh33tJ5");
   return { bytes: CF.write(z, { fileType: "zip", type: "array", compression: true }), name: `보고서_${pm}월vs${m}월_${d0.Lx}일.xlsx`, B };
 }
