@@ -651,11 +651,15 @@ function compute() {
   };
   for (const r of rows) {
     const cK = norm(r.ch) + "|" + r.code;
-    const cst = ref.costCh[cK] ?? ref.cost[r.code] ?? FX.cost[cK] ?? FX.cost["*|" + r.code];   // 채널 전용 → 공통 → 수기보완
-    r.jCls = cst && !blank(cst.j) ? String(cst.j) : (r.catn ?? "");
-    r.pCls = cst && !blank(cst.p) ? String(cst.p) : (r.catn ?? "");
+    // 칸별로: 시트 채널 전용 → 시트 공통 → 점검 탭 등록(수기보완) → 로우 카테고리명 대체
+    const cSrc = [ref.costCh[cK], ref.cost[r.code], FX.cost[cK], FX.cost["*|" + r.code]].filter(Boolean);
+    const cOf = f => { for (const c of cSrc) if (!blank(c[f])) return String(c[f]); return null; }, cj = cOf("j"), cp = cOf("p");
+    const cst = cSrc.length ? { j: cj, p: cp } : null;
+    r.jCls = cj ?? (r.catn ?? "");
+    r.pCls = cp ?? (r.catn ?? "");
     // 비용배부분류 미매칭 → 로우 카테고리명 대체는 정상 운영. 대체할 카테고리명도 없을 때만 경고
-    if ((blank(r.jCls) || blank(r.pCls)) && miss("cost", r.ch, r)) W.cost.set(r.code, r.name);
+    if (blank(r.jCls) || blank(r.pCls)) { if (miss("cost", r.ch, r, cst ? "분류 칸 공란" : "대체할 카테고리명 없음")) W.cost.set(r.code, r.name); }
+    else if (!cst || blank(cst.j) || blank(cst.p)) miss("cost", r.ch, r, "fb");   // 비용배부분류에 없음 → 로우 카테고리명으로 대체 중: 경고는 아님, 점검 탭에서 등록만
     const pj = ref.prodJ[r.code], fp = FX.prod[r.code] || {};
     r.big = pj && !blank(pj.L) ? pj.L : (fp.big ?? null); r.small = pj && !blank(pj.M) ? pj.M : (fp.small ?? null);
     r.evt = !blank(ref.prodA[r.code]) ? ref.prodA[r.code] : (fp.evt ?? null);
@@ -2223,12 +2227,13 @@ function renderFix() {
   const R = ST.res, el = $("#fix");
   if (!R || R.archived || !R.W.items) { $("#stg4s").innerHTML = ""; el.innerHTML = `<div class="card empty">${R && R.archived ? "보관함 보기 중에는 점검할 수 없어요 (현재 데이터로 돌아가면 보여요)" : "1단계에서 기준·매입 로우를 넣으면 빠진 기준정보가 여기 모여요."}</div>`; return; }
   const items = [...R.W.items.values()], open = items.filter(i => !i.pass), ps = items.filter(i => i.pass);
-  $("#stg4s").innerHTML = open.length ? `<span class="badge">${open.length}</span>` : `<small>✓</small>`;
+  const isFb = i => i.type === "cost" && i.info === "fb", nW = open.filter(i => !isFb(i)).length, nFb = open.length - nW;   // fb = 비용배부분류 미등록(카테고리명 대체 중) → 등록 권장, 경고 아님
+  $("#stg4s").innerHTML = nW ? `<span class="badge">${nW}</span>` : nFb ? `<small>+${nFb}</small>` : `<small>✓</small>`;
   const first = new Map(); R.rows.forEach(r => { if (!first.has(r.code)) first.set(r.code, r); });
   const opts = k => [...new Set(R.rows.map(r => r[k]).filter(v => v != null && String(v).trim()))].sort().map(v => `<option value="${esc(v)}">`).join("");
   let h = `<datalist id="dl_big">${opts("big")}</datalist><datalist id="dl_small">${opts("small")}</datalist><datalist id="dl_evt">${opts("evt")}</datalist><datalist id="dl_j">${opts("jCls")}</datalist><datalist id="dl_p">${opts("pCls")}</datalist>
   <div class="warnbox" style="margin-top:0;background:#fffaf0">
-    <b>※ 기준정보 점검</b> — 계산에 필요한데 기준 시트에 없는 항목 <b>${open.length}건</b>${ps.length ? ` · 패스 ${ps.length}건` : ""}<br>
+    <b>※ 기준정보 점검</b> — 계산에 필요한데 기준 시트에 없는 항목 <b>${nW}건</b>${nFb ? ` · 비용배부분류 미등록(카테고리명 대체 중) ${nFb}건` : ""}${ps.length ? ` · 패스 ${ps.length}건` : ""}<br>
     <span class="muted">· <b>입력</b>: 빈칸에 값을 넣고 「입력값 적용」 → 바로 재계산 (이 PC에만 저장, 기준 시트에 값이 생기면 시트 값이 우선)<br>
     · <b>패스</b>: 원래 없어도 되는 항목 → 경고에서 빠짐 (계산은 0 그대로) · 같은 제품이 다음 달에 또 나와도 계속 패스<br>
     · 다 넣었으면 「📋 보완 내용 복사」 → 원본 엑셀 기준 시트에 붙여넣어 원본도 채워두세요</span>
@@ -2236,20 +2241,25 @@ function renderFix() {
   <div class="row" style="margin:8px 0"><button type="button" id="fxApply">✅ 입력값 적용 (재계산)</button><button type="button" class="sec" id="fxCopy">📋 보완 내용 복사 (원본 엑셀용)</button><button type="button" class="sec" id="fxDl">📥 누락 목록 엑셀 다운로드</button><span class="muted" id="fxMsg"></span></div><div class="fx">`;
   const sugOf = suggestCls(R), SUG = new Map();
   if (open.some(i => i.type === "cls")) h += `<div class="help" style="margin:4px 0 0"><span class="sg" style="padding:1px 6px;border-radius:3px">파란 칸</span> = 같은 소카테고리(없으면 대카테고리) 안에서 <b>제품명이 가장 비슷한 제품</b>의 값을 미리 넣어둔 추천값 — 확인·수정 후 「입력값 적용」 (적용 전엔 계산에 안 들어감)</div>`;
-  for (const type of Object.keys(FXT)) {
-    const L = open.filter(i => i.type === type).sort((a, b) => b.amt - a.amt); if (!L.length) continue;
+  const GRP = Object.keys(FXT).flatMap(t => t === "cost" ? [["cost", i => !isFb(i)], ["cost", isFb, 1]] : [[t, () => true]]);
+  for (const [type, ok, fb] of GRP) {
+    const L = open.filter(i => i.type === type && ok(i)).sort((a, b) => b.amt - a.amt); if (!L.length) continue;
     const T = FXT[type], perCh = type === "tr" || type === "cost";
-    h += `<h3>${T.t} ${L.length}건 <span class="muted" style="font-weight:400;font-size:12px">→ ${T.s} · ${T.why}</span></h3><div class="tw" style="max-height:420px"><table><thead><tr>${perCh ? "<th>채널</th>" : ""}<th>제품코드</th><th>제품명</th><th>로우 카테고리</th><th>매입금액</th>${type === "cls" ? "<th>상태</th>" : ""}${T.f.map(f => `<th>${f[1]}</th>`).join("")}<th></th></tr></thead><tbody>`;
+    const hd = fb ? `🗂 비용배부분류 미등록 ${L.length}건 <span class="muted" style="font-weight:400;font-size:12px">→ 비용배부분류 · 지금은 로우 카테고리명으로 대체 계산 중 (경고 아님) · 회색 글자 = 현재 대체값, 그대로 등록하려면 「대체값 채우기」 · 등록 안 할 거면 패스</span> <button type="button" class="sec" id="fxFbFill" style="padding:3px 10px;margin-left:6px">↳ 대체값 채우기 (빈칸만)</button>`
+      : `${T.t} ${L.length}건 <span class="muted" style="font-weight:400;font-size:12px">→ ${T.s} · ${T.why}</span>`;
+    h += `<h3>${hd}</h3><div class="tw" style="max-height:420px"><table><thead><tr>${perCh ? "<th>채널</th>" : ""}<th>제품코드</th><th>제품명</th><th>로우 카테고리</th><th>매입금액</th>${type === "cls" || (type === "cost" && !fb) ? "<th>상태</th>" : ""}${T.f.map(f => `<th>${f[1]}</th>`).join("")}<th></th></tr></thead><tbody>`;
     h += L.map(it => {
       const r0 = first.get(it.code) || {};
       const sg = type === "cls" ? sugOf(it, r0) : null; if (sg) SUG.set(it.key, sg);
       const inp = T.f.map(([k, , ty]) => {
+        if (fb) return `<td><input data-f="${k}" data-fb="${esc(it.catn ?? "")}" list="dl_${k}" placeholder="${esc(it.catn ?? "")}" value=""></td>`;
         const cur = type === "cls" ? r0[k] : type === "cost" ? (k === "j" ? r0.jCls : r0.pCls) : null;
         if (ty === "s") return `<td><select data-f="${k}"><option value="">선택</option><option>과세</option><option>면세</option></select></td>`;
         const useS = blank0(cur) && sg && !blank0(sg[k]);
         return `<td><input data-f="${k}" ${useS ? 'class="sg" title="유사 제품 추천값"' : ""} ${ty === "n" ? 'inputmode="decimal" placeholder="숫자"' : `list="dl_${k}"`} value="${esc(useS ? sg[k] : cur ?? "")}"></td>`;
       }).join("");
-      return `<tr data-k="${esc(it.key)}">${perCh ? `<td>${esc(it.ch)}</td>` : ""}<td>${esc(it.code)}</td><td>${esc(it.name ?? "")}${sg ? `<div class="muted" style="font-size:11px">↳ 유사: ${esc(sg.name ?? sg.code)} <span style="opacity:.7">(${(sg.sim * 100).toFixed(0)}%)</span></div>` : ""}</td><td>${esc(it.catn ?? "")}</td><td class="n">${fmt(it.amt)}</td>${type === "cls" ? `<td class="muted">${esc(it.info)}</td>` : ""}${inp}<td><button type="button" class="sec" data-pass="${esc(it.key)}" style="padding:3px 10px">패스</button></td></tr>`;
+      const st = type === "cls" || (type === "cost" && !fb) ? `<td class="muted">${esc(it.info ?? "")}</td>` : "";
+      return `<tr data-k="${esc(it.key)}">${perCh ? `<td>${esc(it.ch)}</td>` : ""}<td>${esc(it.code)}</td><td>${esc(it.name ?? "")}${sg ? `<div class="muted" style="font-size:11px">↳ 유사: ${esc(sg.name ?? sg.code)} <span style="opacity:.7">(${(sg.sim * 100).toFixed(0)}%)</span></div>` : ""}</td><td>${esc(it.catn ?? "")}</td><td class="n">${fmt(it.amt)}</td>${st}${inp}<td><button type="button" class="sec" data-pass="${esc(it.key)}" style="padding:3px 10px">패스</button></td></tr>`;
     }).join("");
     h += `</tbody></table></div>`;
   }
@@ -2295,6 +2305,7 @@ function renderFix() {
     });
     return n;
   };
+  if ($("#fxFbFill")) $("#fxFbFill").onclick = () => { let n = 0; el.querySelectorAll("input[data-fb]").forEach(i => { if (!i.value.trim() && i.dataset.fb) { i.value = i.dataset.fb; n++; } }); $("#fxMsg").textContent = n ? `↳ 대체값 ${n}칸 채움 → 확인·수정 후 「입력값 적용」` : "채울 빈칸이 없어요"; };
   $("#fxApply").onclick = () => {
     const n = collect();
     if (!n) { $("#fxMsg").textContent = "입력한 값이 없어요"; return; }
@@ -2327,7 +2338,7 @@ function renderFix() {
       add("기준정보 누락", [["채널", "제품CODE", "제품", "공장도가(출고가)", "변동/봉(변동원가)", "운송비(EA)", "빠진 항목", "매입금액"], ...[...m.values()].map(o => [o.ch, o.code, o.name ?? "", o.v.out ?? "", o.v.vc ?? "", o.v.tr ?? "", o.miss.join(", "), Math.round(o.amt)])], [10, 12, 40, 14, 14, 12, 22, 14]);
     }
     const cs = by("cost");
-    if (cs.length) add("비용배부분류 누락", [["채널", "88바코드", "바코드명", "제품코드", "제품명", "장려금분배구분", "판매비분배구분", "매입금액"], ...cs.map(it => { const v = val[it.key] || {}, r0 = first.get(it.code) || {}; return [it.ch, r0.bar ?? "", "", it.code, it.name ?? "", v.j ?? "", v.p ?? "", Math.round(it.amt)]; })], [10, 16, 10, 12, 40, 16, 16, 14]);
+    if (cs.length) add("비용배부분류 누락", [["채널", "88바코드", "바코드명", "제품코드", "제품명", "장려금분배구분", "판매비분배구분", "상태", "로우 카테고리(현재 대체값)", "매입금액"], ...cs.map(it => { const v = val[it.key] || {}, r0 = first.get(it.code) || {}; return [it.ch, r0.bar ?? "", "", it.code, it.name ?? "", v.j ?? "", v.p ?? "", isFb(it) ? "미등록(카테고리명 대체 중)" : it.info ?? "", it.catn ?? "", Math.round(it.amt)]; })], [10, 16, 10, 12, 40, 16, 16, 24, 18, 14]);
     XLSX.writeFile(wb, `기준정보_누락_${$("#ym").value || ""}.xlsx`);
     $("#fxMsg").textContent = `✅ 누락 ${open.length}건 엑셀 저장 (파란 추천값·입력값 포함) → 원본 시트에 붙여넣을 때 상태·매입금액·추천 근거 열은 빼세요`;
   };
