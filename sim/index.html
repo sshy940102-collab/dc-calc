@@ -1623,8 +1623,24 @@ function rcaHtml(R) {
   }
   let lv = RCA.lv; if (lv === "sku" && !skuOK) lv = "big";
   const GD = goalData(), hit = (g, k) => ST[k] === "전체" || !g[k] || gk(catOf(g[k])) === gk(ST[k]);
-  const G = GD && GD.rows ? goalsOf(GD, C.y, C.m, chArg()).filter(g => hit(g, "big") && hit(g, "small") && hit(g, "evt")) : [];
+  let G = GD && GD.rows ? goalsOf(GD, C.y, C.m, chArg()).filter(g => hit(g, "big") && hit(g, "small") && hit(g, "evt")) : [];
   if (!G.length) return box(`${C.m}월 Rolling 목표가 없어요 → 4 목표 진척 탭에 붙여넣어 주세요`);
+  // 제품 선택 (팀원 요청): 실적·Rolling에 있는 SKU, 실적 매출 큰 순. 고르면 그 SKU만 실적율 vs Rolling율
+  let skuSel = "";
+  if (skuOK) {
+    const om = new Map();
+    for (const r of act) { const k = String(r.code ?? ""); if (!k) continue; const o = om.get(k) || { k, nm: r.name, s: 0, g: false }; o.s += r.sales || 0; if (!o.nm && r.name) o.nm = r.name; om.set(k, o); }
+    for (const g of G) { const k = String(g.code ?? ""); if (!k) continue; const o = om.get(k) || { k, nm: g.name, s: 0, g: false }; o.g = true; if (!o.nm && g.name) o.nm = g.name; om.set(k, o); }
+    const opts = [...om.values()].sort((a, b) => b.s - a.s);
+    if (RCA.sku && !om.has(RCA.sku)) RCA.sku = "";
+    skuSel = `<label class="f" style="flex-direction:row;align-items:center;gap:6px">제품 <select data-rca="sku" style="max-width:360px"><option value="">전체 (${opts.length}개)</option>${opts.map(o => `<option value="${esc(o.k)}" ${RCA.sku === o.k ? "selected" : ""}>${esc(o.nm || o.k)} (${esc(o.k)})${o.s ? ` · ${mil1(o.s)}백만` : " · 실적 없음"}${o.g ? "" : " · Rolling 없음"}</option>`).join("")}</select></label>`;
+    if (RCA.sku) {
+      act = act.filter(r => String(r.code) === RCA.sku); const G1 = G.filter(g => String(g.code ?? "") === RCA.sku);
+      if (!G1.length) { const o = om.get(RCA.sku); return `<h2>🔍 Rolling 차이 분석</h2><div class="toolbar" style="margin:0 0 8px">${skuSel}</div><div class="empty">${esc(o && o.nm || RCA.sku)}는 ${C.m}월 Rolling에 SKU 목표가 없어요 (Rolling이 소카테고리 단위이거나 미등록) → 비교할 Rolling율이 없어요</div>`; }
+      if (!act.length) return `<h2>🔍 Rolling 차이 분석</h2><div class="toolbar" style="margin:0 0 8px">${skuSel}</div><div class="empty">이 SKU는 ${C.m}/1~${Lx}일 실적이 없어요</div>`;
+      G = G1;
+    }
+  }
   const uu = g => gUnit() || g.u || 1;
   G.forEach(g => { g.dcA = g.dc != null ? g.dc * uu(g) : null; g.jA = g.j != null ? g.j * uu(g) : null; g.pA = g.p != null ? g.p * uu(g) : null; });
   const sl = (k, lab, list) => `<label class="f" style="flex-direction:row;align-items:center;gap:6px">${lab} <select data-rca="${k}">${list.map(([v, l]) => `<option value="${v}" ${RCA[k] === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
@@ -1682,14 +1698,15 @@ function rcaHtml(R) {
   const dir = RA >= RT ? 1 : -1;   // 차이 방향으로 기여한 것만 (초과면 올린 쪽, 미달이면 내린 쪽)
   const topR = L.filter(o => o.rate * dir > 0.00005).sort((p, q) => q.rate * dir - p.rate * dir).slice(0, 3);
   const topM = L.filter(o => o.mix * dir > 0.00005).sort((p, q) => q.mix * dir - p.mix * dir).slice(0, 3);
-  const lines = [`▷ ${chLab()} ${mLab}: Rolling ${pct(RT)} → 실적 ${pct(RA)} (${dpp(RA - RT)}, ${C.m}/1~${Lx})`];
+  const skuNm = RCA.sku ? ((act[0] && act[0].name) || (G[0] && G[0].name) || RCA.sku) : "";
+  const lines = [`▷ ${chLab()}${skuNm ? ` · ${skuNm}` : ""} ${mLab}: Rolling ${pct(RT)} → 실적 ${pct(RA)} (${dpp(RA - RT)}, ${C.m}/1~${Lx})`];
   if (RCA.met === "cost") { const p = k => comp.find(o => o.k === k); lines.push(` · 항목: ${["dc", "j", "p"].map(k => `${p(k).lab} ${p(k).A != null && p(k).T != null ? dpp(p(k).A - p(k).T) : "-"}`).join(", ")}`); }
   lines.push(` · 율 효과 ${dpp(sR)} : ${topR.map(o => `${short(o)} ${pct(o.y, 1)}→${pct(o.x, 1)}`).join(", ") || "-"}`);
   lines.push(` · 믹스 효과 ${dpp(sM)} : ${topM.map(o => `${short(o)} 비중 ${pct(o.t, 0)}→${pct(o.a, 0)} (${mLab} ${pct(o.y ?? o.x, 0)})`).join(", ") || "-"}`);
   if (deep === 3) { const sk = [...NODE.values()].filter(o => o.d === 3 && o.tot * dir > 0.00005).sort((p, q) => q.tot * dir - p.tot * dir).slice(0, 5); if (sk.length) lines.push(` · 기여 큰 SKU : ${sk.map(o => `${o.lab} ${dpp(o.tot)}`).join(", ")}`); }
   RCATXT = lines.join("\n");
   return `<h2>🔍 Rolling 차이 분석 <small>${esc(chLab())} · ${C.m}월 1~${Lx}일 실적 vs ${C.m}월 Rolling · ${MOM.fix ? "고정비 일할 맞춤" : "고정비 저장값"}</small></h2>
-    <div class="toolbar" style="margin:0 0 8px">${sl("met", "지표", RCA_M.map(x => [x[0], x[1]]))}<button type="button" class="sec" data-rcax="0">모두 접기</button><button type="button" class="sec" data-rcax="1">소카테고리까지 펼치기</button>${deep === 3 ? `<button type="button" class="sec" data-rcax="2">SKU까지 전부 펼치기</button>` : ""}<span class="sp"></span><button type="button" class="sec" id="rcaCp">📋 요약 복사</button><span class="muted" id="rcaMsg"></span></div>
+    <div class="toolbar" style="margin:0 0 8px">${sl("met", "지표", RCA_M.map(x => [x[0], x[1]]))}${skuSel}<button type="button" class="sec" data-rcax="0">모두 접기</button><button type="button" class="sec" data-rcax="1">소카테고리까지 펼치기</button>${deep === 3 ? `<button type="button" class="sec" data-rcax="2">SKU까지 전부 펼치기</button>` : ""}<span class="sp"></span><button type="button" class="sec" id="rcaCp">📋 요약 복사</button><span class="muted" id="rcaMsg"></span></div>
     ${!skuOK ? `<div class="warnbox" style="margin-bottom:8px">⚠️ 이 보관 자료는 예전 방식으로 저장돼 SKU별 비용 항목이 없어서 소카테고리까지만 펼쳐져요 → 그 달 로우를 다시 붙여넣고 「보관함에 저장」 하면 SKU까지 펼쳐져요</div>` : ""}
     <pre style="white-space:pre-wrap;background:#f7f8fb;border:1px solid var(--line);border-radius:6px;padding:10px;font:13px/1.6 inherit;margin:0 0 10px">${esc(RCATXT)}</pre>
     <div class="dgrid"><div><h3 style="margin:0 0 6px;font-size:14px">① 항목별 (총매출 대비)</h3><div class="tw"><table><thead><tr><th>항목</th><th>Rolling</th><th>실적</th><th>차이</th></tr></thead><tbody>${ct}</tbody></table></div>
