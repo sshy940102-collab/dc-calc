@@ -1329,7 +1329,18 @@ function rptData(R) {
     return `${sgn(T)} : ${parts.join(", ") || "변동 없음"}`;
   };
   const per = `${pm}/${1 + C.off}~${Lx + C.off} vs ${m}/1~${Lx}`;
-  const L = [`▷ 전월대비 Gap (백만, ${per}${MOM.mode === "dow" ? " 동일요일" : ""})`, ` ① 매출 ${gap("sales", b.sales - a.sales, true)}`, ` ② 공헌이익 ${gap("cm", b.cm - a.cm, false)}`];
+  // 1. 전월 동기간 대비: 타겟 = 당월 Rolling ÷ 전월 Rolling − 1, 실적 = 동기간 매출 증감 (공헌이익 줄은 뺌 — 팀 요청)
+  const spc = v => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
+  const dS = b.sales - a.sales, dSp = a.sales ? dS / a.sales : null, tg = gP && gC && gP.S ? gC.S / gP.S - 1 : null;
+  const act = `매출 ${sgn(r6(dS))}${dSp != null ? `(${spc(dSp)})` : ""} ${dS < 0 ? "감소" : "증가"}`;
+  const L1 = tg != null ? `전월 比 ${spc(tg)} ${tg < 0 ? "감소" : "증가"} 타겟${dSp != null && dSp < tg ? "이나" : " 대비"} ${act}` : `${act} (Rolling 없어 타겟 비교 불가)`;
+  // 2. Rolling 대비: 現 추세예상 = 채널별 (동기간 실적 ÷ 경과일 × 월일수) 합 (4 목표 진척 월말 예상과 같은 방식)
+  const fc = { s: 0, cm: 0 }; for (const ch of chs) { const L0 = C.L[ch]; if (!L0) continue; const rs = C.cur.filter(r => r.ch === ch); fc.s += rs.reduce((x, r) => x + (r.sales || 0), 0) * C.mdC / L0; fc.cm += rs.reduce((x, r) => x + (r.cm || 0), 0) * C.mdC / L0; }
+  let L2;
+  if (gC && gC.S) { const gs = fc.s - gC.S, gm = gC.hasCM ? fc.cm - gC.CM : null;
+    L2 = `2. Rolling 대비 ${gs < 0 ? "부족" : "초과"} Gap(백만) : 現 추세예상 매출 ${mil1(fc.s)} / 공헌이익 ${mil1(fc.cm)} / 달성율 매출 ${pct(fc.s / gC.S)}${gC.hasCM && gC.CM ? `·공헌이익 ${pct(fc.cm / gC.CM)}` : ""} (매출 ${sgn(r6(gs))}${gm != null ? `, 공헌이익 ${sgn(r6(gm))}` : ""})`; }
+  else L2 = `2. Rolling 대비 Gap(백만) : ${cL} Rolling 없음 · 現 추세예상 매출 ${mil1(fc.s)} / 공헌이익 ${mil1(fc.cm)}`;
+  const L = [`1. 전월 동기간 대비 Gap(백만, ${per}${MOM.mode === "dow" ? " 동일요일" : ""}) : ${L1}`, `  - 매출 ${gap("sales", dS, true)}`, L2];
   // ③ 점검 품목: Rolling SKU 중 진척율 < 시간진척 − 5%p, 부족액(목표×시간진척 − 실적) 큰 순
   const skuAgg = rows => { const mp = new Map(); for (const r of rows || []) { const o = mp.get(r.code) || { name: r.name, s: 0, cm: 0 }; o.s += r.sales || 0; o.cm += r.cm || 0; if (!o.name && r.name) o.name = r.name; mp.set(r.code, o); } return mp; };
   let curRows = C.skuC;
@@ -2129,9 +2140,40 @@ function insights(R) {
       chg.length && chg[0].d < -0.02 ? `CM율 가장 하락한 세분류: 「${esc(chg[0].evt)}」 ${dpp(chg[0].d)}` : "",
       chg.length ? [["세분류", "전월 CM율", "당월 CM율", "변화"], ...[...chg.slice(0, 3), ...chg.slice(-2).filter(a => !chg.slice(0, 3).includes(a))].map(a => [a.evt, pct(pe.get(a.evt).cmR), pct(a.cmR), dpp(a.d)])] : null);
   } else add("b", "전월 대비", "비교할 전월 데이터 없음", `보관함에 ${pv || "전월"} 결과를 저장해 두면 다음 달부터 전월 대비 인사이트가 나와요.`);
-  // ⑩ 목표 대비 (목표를 넣었을 때)
+  // ⑩ 신규 입점 진척 상황: 보관함 이전 달까지 그 채널에서 매출이 없던 SKU가 당월에 매출 발생 → 당월 Rolling(월 전체) 대비 진척
+  try { newIns(R, ym, rows, add); } catch (e) { console.error(e); }
+  // ⑪ 목표 대비 (목표를 넣었을 때)
   try { goalIns(ym, add); } catch (e) { console.error(e); }
   return { t, list: L };
+}
+// 신규 입점 = 채널×SKU 기준 (다른 채널엔 있던 SKU도 그 채널엔 신규). 이전 달 = 보관함에서 기준월보다 앞선 모든 달
+function newIns(R, ym, rows, add) {
+  const prevs = Object.keys(ARC).filter(k => k < ym).sort();
+  if (!prevs.length) { add("b", "신규 입점", "신규 입점 진척 상황: 비교할 이전 달 보관 자료 없음", `보관함에 ${esc(ym)} 이전 달이 있어야 '전월까지 매출 없던 품목'을 찾을 수 있어요.`); return; }
+  const key = (ch, cd) => norm(canonCh(ch)) + "|" + String(cd);
+  const had = new Set(); for (const k of prevs) for (const r of ARC[k].rows || []) if ((r.sales || 0) > 0 || (r.amt || 0) > 0) had.add(key(r.ch, r.code));
+  // 당월 일자별 (매출 시작일): 라이브 = 행의 day, 보관함 보기 = sd(SKU×일자) 있으면
+  const drows = R.archived ? (sdRows(ARC[R.archived]) || []) : rows.filter(r => r.day != null);
+  const first = new Map(); for (const r of drows) { if (!chOk(r.ch) || !((r.sales || 0) > 0)) continue; const k = key(r.ch, r.code), d = r.day; if (d != null && (!first.has(k) || d < first.get(k))) first.set(k, d); }
+  const cur = agg(rows, r => key(r.ch, r.code), r => ({ ch: r.ch, code: r.code, name: r.name })).filter(a => a.sales > 0 && !had.has(key(a.ch, a.code)));
+  if (!cur.length) { add("g", "신규 입점", "신규 입점 진척 상황: 이번 달 새로 매출 난 품목 없음", `${esc(prevs[0])}~${esc(prevs[prevs.length - 1])} 보관함 기준 · 채널×SKU`); return; }
+  const [Y, M] = ym.split("-").map(Number), md = new Date(Y, M, 0).getDate();
+  const GD = goalData(), plan = new Map();
+  if (GD && GD.rows) for (const g of goalsOf(GD, Y, M, "전체")) if (g.code) { const k = key(g.ch, g.code), o = plan.get(k) || { S: 0, CM: 0, hasCM: false }; o.S += g.S || 0; if (g.CM != null) { o.CM += g.CM; o.hasCM = true; } plan.set(k, o); }
+  cur.sort((a, b) => b.sales - a.sales);
+  const L = (R.prorate && Math.max(...cur.map(a => Math.round((R.prorate[a.ch] ?? 1) * md)))) || md;
+  const tS = cur.reduce((x, a) => x + a.sales, 0), pS = cur.reduce((x, a) => x + ((plan.get(key(a.ch, a.code)) || {}).S || 0), 0);
+  const tb = [["SKU명", "매출 시작일", "구분", "계획", "현재", "진척율"]];
+  for (const a of cur.slice(0, 15)) {
+    const p = plan.get(key(a.ch, a.code)), d = first.get(key(a.ch, a.code)), nm = `${a.name ?? a.code} [${shortLab(a.ch)}]`, ds = d != null ? `${M}/${d}` : "-";
+    const pr = (x, y) => y ? pct(x / y, 0) : "-";
+    tb.push([nm, ds, "매출", p ? mil1(p.S) : "계획 없음", mil1(a.sales), p ? pr(a.sales, p.S) : "-"]);
+    tb.push(["", "", "CM", p && p.hasCM ? mil1(p.CM) : "-", mil1(a.cm), p && p.hasCM && p.CM > 0 ? pr(a.cm, p.CM) : "-"]);
+    tb.push(["", "", "CM%", p && p.hasCM && p.S ? pct(p.CM / p.S) : "-", pct(a.sales ? a.cm / a.sales : null), ""]);
+  }
+  const noP = cur.filter(a => !plan.has(key(a.ch, a.code))).length;
+  add("b", "신규 입점", `신규 입점 진척 상황: ${cur.length}개 품목 · 매출 ${mil1(tS)}백만${pS ? ` (계획 ${mil1(pS)}백만 대비 ${pct(tS / pS, 0)})` : ""}`,
+    `${esc(prevs[prevs.length - 1])}까지 그 채널에서 매출이 없다가 ${esc(ym)}에 매출이 생긴 품목 (채널×SKU) · 계획 = ${M}월 Rolling 월 전체 · 진척율 = 현재 ÷ 계획 · 시간진척 ${pct(L / md, 0)} (${L}/${md}일)${noP ? ` · Rolling에 없는 품목 ${noP}개` : ""}${cur.length > 15 ? ` · 매출 큰 15개만 표시` : ""}`, "", tb);
 }
 var INS_DIRTY = true;   // var: render()가 이 줄보다 먼저 불려도 OK
 function renderIns() {
