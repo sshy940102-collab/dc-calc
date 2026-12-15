@@ -3144,7 +3144,7 @@ async function rawRecalc(ym) {
   $("#ym").value = ym; ls.set("dc_ym", ym); rebuildDays();
   // 경과일: 보관 당시 값으로 (손으로 고쳤던 일수 유지)
   const [Y, Mo] = ym.split("-").map(Number), md = new Date(Y, Mo, 0).getDate(), pr = (ARC[ym] && ARC[ym].prorate) || {};
-  document.querySelectorAll("#days input").forEach(i => { const p = pr[canonCh(i.dataset.ch)] ?? pr[i.dataset.ch]; if (p != null && p < 1) { i.value = Math.round(p * md); i.dataset.man = "1"; } });
+  document.querySelectorAll("#days input").forEach(i => { const p = pr[canonCh(i.dataset.ch)] ?? pr[i.dataset.ch]; if (p != null && p > 0) { i.value = Math.round(Math.min(1, p) * md); i.dataset.man = "1"; } });   // 꽉 찬 달(31/31)도 보관 당시 일수로 복원 (로우 마지막 날이 30일이어도 31로)
   run(); condBar(); try { mstRender(); } catch (e) { }
   const R = ST.res; if (!R) return;
   const old = ARC[ym], inN = r => R.chs.includes(r.ch), oc = old ? old.rows.filter(inN).reduce((a, r) => a + (r.cm || 0), 0) : null, nc = R.rows.reduce((a, r) => a + (r.cm || 0), 0);
