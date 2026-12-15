@@ -874,6 +874,52 @@ const chMultiBind = chs => mChkBind("chM", chs, chSelArr(chs), s => { if (!s) { 
 const filt = rows => rows.filter(r => chOk(r.ch) &&(ST.big === "전체" || catOf(r.big) === ST.big) && (ST.small === "전체" || catOf(r.small) === ST.small) && (ST.evt === "전체" || catOf(r.evt) === ST.evt));
 const sel = (id, lbl, opts, cur) => `<label class="f" style="flex-direction:row;align-items:center;gap:6px">${lbl} <select id="${id}">${opts.map(c => `<option ${c === cur ? "selected" : ""}>${esc(c)}</option>`).join("")}</select></label>`;
 
+// 일자별: 기간 선택 (기본 = 당월). 다른 달 날짜는 보관함(ARC) 일자 자료에서 → 전월 말에 몰린 매출까지 이어서 보기
+const ymAdd = (ym, n) => { let [y, m] = ym.split("-").map(Number); m += n; while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; } return `${y}-${String(m).padStart(2, "0")}`; };
+const ymDays = ym => { const [y, m] = ym.split("-").map(Number); return new Date(y, m, 0).getDate(); };
+function dayRange(R) {
+  const cur = R.archived || $("#ym").value || "";
+  const rg = ST.dayRng && ST.dayRng.cur === cur ? ST.dayRng : null;
+  return { cur, rg, a: rg ? rg.a : `${cur}-01`, b: rg ? rg.b : `${cur}-${String(R.mdays || ymDays(cur)).padStart(2, "0")}` };
+}
+function dayData(R) {
+  const D = dayRange(R), merge = !!ST.dayMerge;
+  if (!D.rg && !merge) return { data: dataFor("day", R.days ? filt(R.days) : filt(R.rows)), miss: [], D };
+  const src = ym => ym === D.cur ? (R.days || R.rows.filter(r => r.day != null)) : (ARC[ym] ? ARC[ym].days : null);
+  const rows = [], miss = [];
+  for (let ym = D.a.slice(0, 7); ym <= D.b.slice(0, 7); ym = ymAdd(ym, 1)) {
+    const s = src(ym); if (!s) { miss.push(ym); continue; }
+    for (const r of filt(s)) { if (r.day == null) continue; const dt = `${ym}-${String(r.day).padStart(2, "0")}`; if (dt >= D.a && dt <= D.b) rows.push({ ...r, _dt: dt }); }
+  }
+  const data = agg(rows, r => (merge ? "" : r.ch) + "|" + r._dt, r => ({ ch: merge ? "전 채널" : r.ch, day: D.rg ? r._dt.slice(5).replace("-", "/") : Number(r._dt.slice(8)), _dt: r._dt }))
+    .sort((a, b) => (a.ch > b.ch) - (a.ch < b.ch) || (a._dt > b._dt) - (a._dt < b._dt));
+  return { data, miss, D };
+}
+function dayBar(R, miss) {
+  const D = dayRange(R), arcs = Object.keys(ARC).filter(y => y !== D.cur).sort();
+  const lo = arcs.length ? `${arcs[0]}-01` : `${D.cur}-01`, hi = `${D.cur}-${String(ymDays(D.cur)).padStart(2, "0")}`;
+  const pv = ymAdd(D.cur, -1), pvd = ymDays(pv);
+  return `<div class="row" id="dayBar" style="margin:6px 0 8px;gap:8px;align-items:center;flex-wrap:wrap">
+    <b>기간</b> <input type="date" id="dayA" value="${D.a}" min="${lo}" max="${hi}"> ~ <input type="date" id="dayB" value="${D.b}" min="${lo}" max="${hi}">
+    <button type="button" class="${D.rg ? "sec" : ""}" data-dayq="cur" style="padding:2px 8px">당월</button>
+    <button type="button" class="sec" data-dayq="p7" style="padding:2px 8px">전월 말 7일 + 당월</button>
+    <button type="button" class="sec" data-dayq="p2" style="padding:2px 8px">전월 + 당월</button>
+    <label style="white-space:nowrap"><input type="checkbox" id="dayMerge" ${ST.dayMerge ? "checked" : ""}> 채널 합쳐서 (일자별 합계)</label>
+    <span class="muted" style="font-size:12px">당월 밖 날짜는 보관함 자료로 보여줘요${arcs.length ? ` (보관: ${arcs.map(esc).join(", ")})` : " — 보관된 다른 달 없음"}</span>
+    ${miss.length ? `<span class="neg" style="font-size:12px">⚠ ${miss.map(esc).join(", ")} 보관 자료 없음 → 그 달 날짜는 빠짐</span>` : ""}
+  </div>`;
+}
+document.addEventListener("change", e => {
+  const t = e.target; if (!t || !ST.res) return;
+  if (t.id === "dayA" || t.id === "dayB") { const D = dayRange(ST.res); let a = $("#dayA").value || D.a, b = $("#dayB").value || D.b; if (a > b) [a, b] = [b, a]; ST.dayRng = { cur: D.cur, a, b }; render(); }
+  else if (t.id === "dayMerge") { ST.dayMerge = t.checked; render(); }
+});
+document.addEventListener("click", e => {
+  const t = e.target; if (!t || !t.dataset || !t.dataset.dayq || !ST.res) return;
+  const D = dayRange(ST.res), pv = ymAdd(D.cur, -1), pvd = ymDays(pv), last = `${D.cur}-${String(ST.res.mdays || ymDays(D.cur)).padStart(2, "0")}`;
+  ST.dayRng = t.dataset.dayq === "cur" ? null : { cur: D.cur, a: t.dataset.dayq === "p7" ? `${pv}-${String(pvd - 6).padStart(2, "0")}` : `${pv}-01`, b: last };
+  render();
+});
 function render() {
   const R = ST.res;
   // INSIGHT는 무거움 → 3단계 화면을 보고 있을 때만 다시 계산 (나머지는 그 화면 열 때 setStage에서)
@@ -923,7 +969,9 @@ function render() {
   }
   if (ST.tab === "rca") { MOMR = R; h += `<div class="dgrid"><section class="card wide" id="rcaCard">${rcaHtml(R)}</section></div>`; finishRender(h); rcaBind(); return; }
   if (ST.tab === "rpt") { MOMR = R; h += `<div class="dgrid"><section class="card wide" id="rptCard">${rptHtml(R)}</section></div>`; finishRender(h); rptBind(); return; }
-  let data = ST.tab === "day" && R.days ? dataFor("day", filt(R.days)) : ST.tab === "sdet" ? sdetData(R) : dataFor(ST.tab, rowsF);
+  let data;
+  if (ST.tab === "day") { const o = dayData(R); data = o.data; h += dayBar(R, o.miss); }
+  else data = ST.tab === "sdet" ? sdetData(R) : dataFor(ST.tab, rowsF);
   if (ST.tab === "sdet") h += sdetBar(R, data.info);
   if (ST.q && ST.tab !== "sum" && ST.tab !== "day") { const q = ST.q.toLowerCase(); data = data.filter(r => String(r.code ?? "").includes(q) || String(r.name ?? "").toLowerCase().includes(q) || ["evt", "big", "small"].some(k => String(r[k] ?? "").toLowerCase().includes(q))); }
   const cols = viewCols(ST.tab); const s = ST.sort[ST.tab];
@@ -1291,7 +1339,11 @@ function rptData(R) {
   if (!R) return { err: "" };
   const ym = R.archived || $("#ym").value, pv = prevYm(ym);
   const [y0, m0_] = (ym || "").split("-").map(Number), [py0, pm0] = (pv || "").split("-").map(Number);
-  const SYN = rptSyn(R, y0, m0_, py0, pm0), isSyn = c => SYN.some(s => gk(s) === gk(c)), synSel = ST.ch !== "전체" && isSyn(ST.ch);
+  const SYN = rptSyn(R, y0, m0_, py0, pm0), isSyn = c => SYN.some(s => gk(s) === gk(c));
+  // 당월 실적은 있는데 전월 보관 자료에 없는 채널 (예: 12월부터 대금청구로 넣은 다이소): 전월 실적 = 전월 Rolling × 시간진척
+  const Pa = pv && ARC[pv], curAll0 = R.days || R.rows.filter(r => r.day != null);
+  const HALF = Pa && Pa.days ? [...new Set(curAll0.map(r => r.ch))].filter(c => c && !Pa.days.some(r => r.ch === c)) : [];
+  const synSel = ST.ch !== "전체" && (isSyn(ST.ch) || HALF.includes(ST.ch)), halfSel = synSel && HALF.includes(ST.ch);
   let C;
   if (synSel) { const sv = ST.ch; ST.ch = "전체"; try { C = momCalc(R); } finally { ST.ch = sv; } if (C) C = { ...C, chs: [], cur: [], prv: [], skuC: [], skuP: [] }; }
   else C = momCalc(R);
@@ -1302,7 +1354,7 @@ function rptData(R) {
   const chs = C.chs.filter(inF), Ls = chs.length ? chs.map(c => C.L[c]) : Object.values(C.L), Lx = Math.max(...Ls), multiL = new Set(Ls).size > 1;
   const tP = Lx / C.mdP, tC = Lx / C.mdC;
   const GD = goalData();
-  RPT_SYNX = new Set(SYN.map(gk)); let gP, gC; try { gP = rptGoal(GD, py, pm); gC = rptGoal(GD, y, m); } finally { RPT_SYNX = null; }
+  RPT_SYNX = new Set([...SYN, ...HALF].map(gk)); let gP, gC; try { gP = rptGoal(GD, py, pm); gC = rptGoal(GD, y, m); } finally { RPT_SYNX = null; }
   const a = total(C.prv), b = total(C.cur), rt = (t, k) => t.sales ? t[k] / t.sales : null;
   // 실적 없는 Rolling 채널: 실적 = 그 채널 Rolling × 시간진척 (금액 전부 같은 비율 → 율은 Rolling 율 그대로)
   const synIn = SYN.filter(inF), syn = { dS: 0, fS: 0, fCM: 0 };
@@ -1310,6 +1362,15 @@ function rptData(R) {
     const sv = { ch: ST.ch, chs: ST._chs }; let p, q; ST.ch = c; ST._chs = null; try { p = rptGoal(GD, py, pm); q = rptGoal(GD, y, m); } finally { ST.ch = sv.ch; ST._chs = sv.chs; }
     const addT = (t, g, k) => { if (!g) return; t.sales += (g.S || 0) * k; t.cost += (g.COST || 0) * k; t.vc += (g.VC || 0) * k; t.tr += (g.TR || 0) * k; t.cm += (g.CM || 0) * k; };
     addT(a, p, tP); addT(b, q, tC); syn.dS += ((q && q.S) || 0) * tC - ((p && p.S) || 0) * tP; syn.fS += (q && q.S) || 0; syn.fCM += (q && q.CM) || 0;
+  }
+  // 전월 자료 없는 채널: 당월 = 실제 실적(1~Lx일), 전월 = 전월 Rolling × 시간진척
+  const halfIn = HALF.filter(inF), half = { dS: 0, fS: 0, fCM: 0 };
+  for (const c of halfIn) {
+    const t = total(filt(curAll0.filter(r => r.ch === c && r.day >= 1 && r.day <= Lx)));
+    NUMK.forEach(k => b[k] = (b[k] || 0) + (t[k] || 0));
+    const sv = { ch: ST.ch, chs: ST._chs }; let p; ST.ch = c; ST._chs = null; try { p = rptGoal(GD, py, pm); } finally { ST.ch = sv.ch; ST._chs = sv.chs; }
+    if (p) { a.sales += (p.S || 0) * tP; a.cost += (p.COST || 0) * tP; a.vc += (p.VC || 0) * tP; a.tr += (p.TR || 0) * tP; a.cm += (p.CM || 0) * tP; }
+    half.dS += t.sales - ((p && p.S) || 0) * tP; half.fS += t.sales * C.mdC / Lx; half.fCM += t.cm * C.mdC / Lx;
   }
   // 표: [라벨, 종류, 전월 Rolling, 전월 실적, 당월 Rolling, 당월 실적, 좋은 방향(+1 늘면 좋음 / −1 늘면 나쁨)]
   const RW = [
@@ -1340,8 +1401,9 @@ function rptData(R) {
   const dif = (mp, mc, f) => [...new Set([...mp.keys(), ...mc.keys()])].map(k => ({ k, d: ((mc.get(k) || {})[f] || 0) - ((mp.get(k) || {})[f] || 0) }));
   const kB = r => catOf(r.big), kS = r => catOf(r.big) + "\u0001" + catOf(r.small);
   const bP = byK(C.prv, kB), bC = byK(C.cur, kB), sP = byK(C.prv, kS), sC = byK(C.cur, kS);
-  const gap = (f, tot, sub, extra) => {
-    const T = r6(tot) - (extra ? extra.r : 0), top =dif(bP, bC, f).map(o => ({ ...o, r: r6(o.d) })).filter(o => o.r).sort((x, z) => Math.abs(z.d) - Math.abs(x.d)).slice(0, 7);
+  const gap = (f, tot, sub, extras) => {
+    const ex = (extras || []).filter(o => o.r), exS = ex.reduce((t, o) => t + o.r, 0);
+    const T = r6(tot) - exS, top =dif(bP, bC, f).map(o => ({ ...o, r: r6(o.d) })).filter(o => o.r).sort((x, z) => Math.abs(z.d) - Math.abs(x.d)).slice(0, 7);
     const parts = top.map(o => {
       let s = `${shortLab(o.k)} ${sgn(o.r)}`;
       if (sub) {
@@ -1351,8 +1413,8 @@ function rptData(R) {
       return s;
     });
     const e = T - top.reduce((t, o) => t + o.r, 0); if (e) parts.push(`기타 ${sgn(e)}`);
-    if (extra && extra.r) parts.push(`${extra.lab} ${sgn(extra.r)}`);
-    return `${sgn(T + (extra ? extra.r : 0))} : ${parts.join(", ") || "변동 없음"}`;
+    for (const o of ex) parts.push(`${o.lab} ${sgn(o.r)}`);
+    return `${sgn(T + exS)} : ${parts.join(", ") || "변동 없음"}`;
   };
   const per = `${pm}/${1 + C.off}~${Lx + C.off} vs ${m}/1~${Lx}`;
   // 1. 전월 동기간 대비: 타겟 = 당월 Rolling ÷ 전월 Rolling − 1, 실적 = 동기간 매출 증감 (공헌이익 줄은 뺌 — 팀 요청)
@@ -1361,14 +1423,15 @@ function rptData(R) {
   const act = `매출 ${sgn(r6(dS))}${dSp != null ? `(${spc(dSp)})` : ""} ${dS < 0 ? "감소" : "증가"}`;
   const L1 = tg != null ? `전월 比 ${spc(tg)} ${tg < 0 ? "감소" : "증가"} 타겟${dSp != null && dSp < tg ? "이나" : " 대비"} ${act}` : `${act} (Rolling 없어 타겟 비교 불가)`;
   // 2. Rolling 대비: 現 추세예상 = 채널별 (동기간 실적 ÷ 경과일 × 월일수) 합 (4 목표 진척 월말 예상과 같은 방식)
-  const fc = { s: syn.fS, cm: syn.fCM }; for (const ch of chs) { const L0 = C.L[ch]; if (!L0) continue; const rs = C.cur.filter(r => r.ch === ch); fc.s += rs.reduce((x, r) => x + (r.sales || 0), 0) * C.mdC / L0; fc.cm += rs.reduce((x, r) => x + (r.cm || 0), 0) * C.mdC / L0; }
+  const fc = { s: syn.fS + half.fS, cm: syn.fCM + half.fCM }; for (const ch of chs) { const L0 = C.L[ch]; if (!L0) continue; const rs = C.cur.filter(r => r.ch === ch); fc.s += rs.reduce((x, r) => x + (r.sales || 0), 0) * C.mdC / L0; fc.cm += rs.reduce((x, r) => x + (r.cm || 0), 0) * C.mdC / L0; }
   let L2;
   if (gC && gC.S) { const gs = fc.s - gC.S, gm = gC.hasCM ? fc.cm - gC.CM : null;
     L2 = `2. Rolling 대비 ${r6(gs) < 0 ? "부족 " : r6(gs) > 0 ? "초과 " : ""}Gap(백만) : 現 추세예상 매출 ${mil1(fc.s)} / 공헌이익 ${mil1(fc.cm)} / 달성율 매출 ${pct(fc.s / gC.S)}${gC.hasCM && gC.CM ? `·공헌이익 ${pct(fc.cm / gC.CM)}` : ""} (매출 ${sgn(r6(gs))}${gm != null ? `, 공헌이익 ${sgn(r6(gm))}` : ""})`; }
   else L2 = `2. Rolling 대비 Gap(백만) : ${cL} Rolling 없음 · 現 추세예상 매출 ${mil1(fc.s)} / 공헌이익 ${mil1(fc.cm)}`;
   const synLab = `Rolling 추정(${synIn.map(shortLab).join("·")})`;
-  const L = [...(synSel ? [`※ 실적 미집계 채널: 실적 = Rolling ÷ 월일수 × 경과일 (Rolling 100% 달성 가정)`] : []),
-    `1. 전월 동기간 대비 Gap(백만, ${per}${MOM.mode === "dow" ? " 동일요일" : ""}) : ${L1}`, ...(synSel ? [] : [`  - 매출 ${gap("sales", dS, true, synIn.length ? { lab: synLab, r: r6(syn.dS) } : null)}`]), L2];
+  const halfLab = `전월 Rolling 추정(${halfIn.map(shortLab).join("·")})`;
+  const L = [...(synSel ? [halfSel ? `※ 전월 보관 자료 없는 채널: 전월 실적 = ${pL} Rolling ÷ 월일수 × 경과일 (Rolling 100% 달성 가정)` : `※ 실적 미집계 채널: 실적 = Rolling ÷ 월일수 × 경과일 (Rolling 100% 달성 가정)`] : []),
+    `1. 전월 동기간 대비 Gap(백만, ${per}${MOM.mode === "dow" ? " 동일요일" : ""}) : ${L1}`, ...(synSel ? [] : [`  - 매출 ${gap("sales", dS, true, [{ lab: synLab, r: synIn.length ? r6(syn.dS) : 0 }, { lab: halfLab, r: halfIn.length ? r6(half.dS) : 0 }])}`]), L2];
   // ③ 점검 품목: Rolling SKU 중 진척율 < 시간진척 − 5%p, 부족액(목표×시간진척 − 실적) 큰 순
   const skuAgg = rows => { const mp = new Map(); for (const r of rows || []) { const o = mp.get(r.code) || { name: r.name, s: 0, cm: 0 }; o.s += r.sales || 0; o.cm += r.cm || 0; if (!o.name && r.name) o.name = r.name; mp.set(r.code, o); } return mp; };
   let curRows = C.skuC;
@@ -1389,7 +1452,9 @@ function rptData(R) {
   if (!gP && !gC) warn.push("Rolling 목표가 없어요 → 4 목표 진척 탭에 목표를 붙여넣으면 Rolling·진척율이 채워져요");
   else { if (!gP) warn.push(`${pL} Rolling 목표 없음`); if (!gC) warn.push(`${cL} Rolling 목표 없음`); }
   if (synIn.length && !synSel) warn.push(`실적(매입 로우)이 없는 Rolling 채널 ${synIn.map(esc).join(", ")} → 실적 = Rolling ÷ 월일수 × 경과일로 합계에 포함 (100% 달성 가정)`);
-  if (synSel) warn.push(`${esc(ST.ch)}: 실적(매입 로우)이 없는 Rolling 채널 → 실적 = Rolling ÷ 월일수 × 경과일 (100% 달성 가정)`);
+  if (halfIn.length && !synSel) warn.push(`${pL} 보관 자료가 없는 채널 ${halfIn.map(esc).join(", ")} → ${pL} 실적 = ${pL} Rolling ÷ 월일수 × 경과일로 합계에 포함`);
+  if (synSel && halfSel) warn.push(`${esc(ST.ch)}: ${pL} 보관 자료 없음 → ${pL} 실적 = ${pL} Rolling ÷ 월일수 × 경과일 (100% 달성 가정)`);
+  else if (synSel) warn.push(`${esc(ST.ch)}: 실적(매입 로우)이 없는 Rolling 채널 → 실적 = Rolling ÷ 월일수 × 경과일 (100% 달성 가정)`);
   if (multiL) warn.push(`채널마다 경과일이 달라요 (${chs.map(c => `${esc(c)} ${C.L[c]}일`).join(", ")}) → 시간진척은 가장 긴 ${Lx}일 기준`);
   if (MOM.mode === "dow") warn.push(`동일요일 기준이라 ${pL} 기간이 ${pm}/${1 + C.off}~${Lx + C.off}이에요 → 진척율은 그 기간 실적 ÷ ${pL} Rolling`);
   if (C.cut) warn.push(`${pL}이 짧아서 기간이 잘렸어요 → '같은 일자' 기준 권장`);
@@ -1414,7 +1479,9 @@ function rptBlocks(R) {
     const ord = c => { const i = STD_CH.indexOf(c); return i < 0 ? 999 : i; };
     const teams = new Map();
     const [yy, mm] = [all.C.y, all.C.m], SYN = rptSyn(R, yy, mm, all.C.py, all.C.pm);   // 실적 없는 Rolling 채널도 블록으로 (실적 = Rolling 추정)
-    for (const c of [...all.C.chs, ...SYN].sort((a, b) => ord(a) - ord(b))) { const t = tm.get(gk(c)) || "전체"; if (!teams.has(t)) teams.set(t, []); teams.get(t).push(c); }
+    const Pa = ARC[prevYm(R.archived || $("#ym").value)], cur0 = R.days || R.rows.filter(r => r.day != null);
+    const HALF = Pa && Pa.days ? [...new Set(cur0.map(r => r.ch))].filter(c => c && !Pa.days.some(r => r.ch === c)) : [];
+    for (const c of [...all.C.chs, ...SYN, ...HALF].sort((a, b) => ord(a) - ord(b))) { const t = tm.get(gk(c)) || "전체"; if (!teams.has(t)) teams.set(t, []); teams.get(t).push(c); }
     for (const [t, cs] of teams) {
       for (const c of cs) { ST.ch = c; ST._chs = null; out.push({ team: t, lab: shortLab(c), d: rptData(R) }); }
       ST.ch = "전체"; ST._chs = new Set(cs); out.push({ team: t, lab: "팀 계", tot: true, d: rptData(R) });
@@ -2575,7 +2642,7 @@ function download() {
   XLSX.utils.book_append_sheet(wb, toSheet("small", dataFor("small", rowsF)), "소카테고리별");
   XLSX.utils.book_append_sheet(wb, toSheet("evt", dataFor("evt", rowsF)), "세분류별");
   XLSX.utils.book_append_sheet(wb, toSheet("prod", dataFor("prod", rowsF)), "제품별");
-  XLSX.utils.book_append_sheet(wb, toSheet("day", dataFor("day", R.days ? filt(R.days) : rowsF)), "일자별");
+  XLSX.utils.book_append_sheet(wb, toSheet("day", dayData(R).data), "일자별");
   { const sd = sdetData(R), i = sd.info; XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sdetAoa(sd)), i.arc ? "상세(요약)" : `상세(요약) ${i.s}~${i.e}일`); }
   if (R.archived) { XLSX.writeFile(wb, `DC_CM_${R.archived}_보관함_${[chTag(), ST.big, ST.small, ST.evt].filter(x => x !== "전체").join("_") || "전체"}.xlsx`.replace(/[\\/:*?"<>|]/g, "")); return; }
   XLSX.utils.book_append_sheet(wb, toSheet("det", rowsF), "상세");
@@ -3085,6 +3152,45 @@ const VAL_HDR = /(율|금액|가$|가격|원가|운송|물류|목표|비용|단�
 function mstIsVal(g, hr, c, v) { const h = hr >= 0 && g[hr] ? String(g[hr][c] || "") : ""; const p = pVal(String(v ?? "")); if (typeof p !== "number") return false; return VAL_HDR.test(h) || /[.%]/.test(String(v)); }
 function mstRowLbl(g, hr, r, c0 = 0, c1 = 9999) { const row = g[r] || []; const out = []; for (let c = c0; c <= Math.min(c1, row.length - 1) && out.length < 3; c++) { const v = row[c]; if (v == null || String(v).trim() === "") continue; if (mstIsVal(g, hr, c, v)) continue; out.push(String(v).trim()); } return out.join(" · ") || `${r + 1}행`; }
 // 거래조건은 한 줄에 율(A~K)·분배(L~X)·SKU(Y~) 세 구역
+// ---- 채널 조건 복사: 한 달 조건에서 한 채널 줄만 골라 다른 달 조건에 넣기 (예: 12월에 새로 넣은 다이소 조건 → 10·11월) ----
+// 시트별 [구역 시작열, 끝열, 채널열]: 거래조건은 ①율(B)·②분배(M)·③SKU(Z) 구역마다, 비용배부분류·기준정보는 A열 채널 줄 단위
+const CP_BL = { rate: [[0, 10, 1], [11, 23, 12], [24, 60, 25]], cost: [[0, 9999, 0]], base: [[0, 9999, 0]] };
+const cpSame = (v, ch) => v != null && String(v).trim() !== "" && gk(canonCh(String(v).trim())) === gk(canonCh(ch));
+function cpChannels(src) {
+  const s = new Set();
+  for (const [k, bl] of Object.entries(CP_BL)) { const g = parseTSV(mstTxt(src, k) || ""), hr = mstHead(g); g.forEach((r, i) => { if (i <= hr || !r) return; for (const [, , cc] of bl) { const v = String(r[cc] ?? "").trim(); if (v && v.length < 30) s.add(canonCh(v)); } }); }
+  return [...s].sort((a, b) => { const i = STD_CH.indexOf(a), j = STD_CH.indexOf(b); return (i < 0 ? 999 : i) - (j < 0 ? 999 : j) || a.localeCompare(b); });
+}
+// 미리보기/실행: 원본 달의 그 채널 줄 → 대상 달에서 같은 채널 줄은 지우고(구역 칸만) 원본 줄로 채움
+function cpRun(src, ch, tgts, dry) {
+  const rep = [];
+  for (const [k, bl] of Object.entries(CP_BL)) {
+    const gs = parseTSV(mstTxt(src, k) || ""), hs = mstHead(gs);
+    for (const t of tgts) {
+      const c = CONDM[t]; if (!c || !c.pt) continue;
+      const gt = c.pt[k] && c.pt[k].trim() ? parseTSV(c.pt[k]) : null; if (!gt) continue;
+      const ht = mstHead(gt); let add = 0, del = 0;
+      for (const [b0, b1, cc] of bl) {
+        const W = b1 === 9999 ? null : b1 - b0 + 1;
+        const src0 = gs.filter((r, i) => i > hs && r && cpSame(r[cc], ch)).map(r => { const a = r.slice(b0, W ? b0 + W : undefined); while (W && a.length < W) a.push(""); return a; });
+        if (W == null) {   // 줄 단위 시트
+          const keep = gt.filter((r, i) => { const x = i > ht && r && cpSame(r[cc], ch); if (x) del++; return !x; });
+          gt.length = 0; keep.forEach(r => gt.push(r)); src0.forEach(a => gt.push(a)); add += src0.length;
+        } else {           // 거래조건 구역: 그 채널 칸 비우고, 구역이 빈 줄부터 채움
+          gt.forEach((r, i) => { if (i > ht && r && cpSame(r[cc], ch)) { for (let j = b0; j <= b1 && j < r.length; j++) r[j] = ""; del++; } });
+          let i = ht + 1;
+          for (const a of src0) {
+            while (i < gt.length && (gt[i] || []).slice(b0, b1 + 1).some(v => String(v ?? "").trim())) i++;
+            if (i >= gt.length) gt.push([]); const r = gt[i] || (gt[i] = []); while (r.length < b0) r.push("");
+            a.forEach((v, j) => r[b0 + j] = v); add++; i++;
+          }
+        }
+      }
+      if (add || del) { rep.push({ t, k, add, del }); if (!dry) c.pt[k] = toTSV(gt); }
+    }
+  }
+  return rep;
+}
 const mstBlocks = k => k === "rate" ? [[0, 10, "율"], [11, 23, "분배"], [24, 60, "SKU"]] : [[0, 9999, ""]];
 async function mstPersist(k) {
   if (k !== "raw") try { if (PT[k]) localStorage.setItem("dc_p_" + k, PT[k]); else localStorage.removeItem("dc_p_" + k); } catch (e) { }
@@ -3178,6 +3284,15 @@ function mstRender() {
       <button type="button" id="cPickAll" class="sec" style="padding:2px 8px">전체 선택/해제</button>
       <button type="button" id="cPickGo" style="padding:3px 12px">불러오기</button> <button type="button" class="sec" id="cPickX" style="padding:3px 10px">닫기</button>
       <span class="muted" style="flex-basis:100%;font-size:12px">처음엔 지금 보고 있는 시트만 체크돼 있어요 · 체크한 시트만 ${esc(MS.pick)} 것으로 바뀌고 나머지는 지금 그대로 · 전부 체크 = 그 달 조건 통째로</span></div>` : ""}
+    ${yms.length > 1 ? (() => { const src = yms.includes(MS.cpSrc) ? MS.cpSrc : yms[yms.length - 1], chs = cpChannels(src), ch = chs.includes(MS.cpCh) ? MS.cpCh : "";
+      return `<details id="cpBox" style="margin-top:6px"${MS.cpOpen ? " open" : ""}><summary style="cursor:pointer">🔁 채널 조건만 다른 달로 복사 <span class="muted">(예: 12월 다이소 조건 → 10·11월)</span></summary>
+      <div class="row" style="margin-top:6px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;align-items:center;gap:8px;flex-wrap:wrap">
+        <select id="cpSrc">${yms.map(y => `<option${y === src ? " selected" : ""}>${esc(y)}</option>`).join("")}</select> 조건의
+        <select id="cpCh"><option value="">채널 선택</option>${chs.map(c => `<option${c === ch ? " selected" : ""}>${esc(c)}</option>`).join("")}</select> →
+        ${yms.filter(y => y !== src).map(y => `<label style="white-space:nowrap"><input type="checkbox" data-cpt="${esc(y)}"> ${esc(y)}</label>`).join("")}
+        <button type="button" id="cpGo" style="padding:3px 12px">복사</button>
+        <span class="muted" style="flex-basis:100%;font-size:12px">거래조건(①율·②분배·③SKU) · 비용배부분류 · 기준정보에서 그 채널 줄만 옮겨요 · 대상 달에 같은 채널 줄이 있으면 지우고 바꿈 · 다른 채널·제품분류·목표는 그대로 · 복사 후 보관함 「🔄 다시 계산」 → 💾 저장</span>
+      </div></details>`; })() : ""}
     <div class="ptabs" style="margin-top:10px">${["edit", "diff", "log"].map(v => `<button type="button" data-mv="${v}" class="${MS.view === v ? "on" : ""}">${{ edit: "✏️ 보기·수정", diff: "🔍 월별 비교", log: "📜 변경 이력" }[v]}${v === "log" && CHG.length ? `<i>${CHG.length}</i>` : ""}</button>`).join("")}</div>`;
   if (MS.view === "edit") {
     const g = mstGrid(MS.k), hr = mstHead(g), q = MS.q.trim().toLowerCase();
@@ -3209,12 +3324,28 @@ function mstRender() {
   }
   box.innerHTML = h + `</section>`;
 }
+document.addEventListener("change", e => { const t = e.target; if (!t) return; if (t.id === "cpSrc") { MS.cpSrc = t.value; MS.cpOpen = true; mstRender(); } else if (t.id === "cpCh") MS.cpCh = t.value; });
+document.addEventListener("toggle", e => { if (e.target && e.target.id === "cpBox") MS.cpOpen = e.target.open; }, true);
 document.addEventListener("click", async e => {
   const t = e.target; if (!t || !t.closest || !t.closest("#mst")) return;
   if (t.dataset.mv) { MS.view = t.dataset.mv; mstRender(); return; }
   // 월 조건 불러오기: 시트 고르는 칸 열기 → 체크한 시트만 (전부면 통째로)
   if (t.dataset.cpick) { MS.pick = MS.pick === t.dataset.cpick ? "" : t.dataset.cpick; mstRender(); return; }
   if (t.id === "cPickX") { MS.pick = ""; mstRender(); return; }
+  if (t.id === "cpGo") {
+    const src = $("#cpSrc").value, ch = $("#cpCh").value, tg = [...document.querySelectorAll("#cpBox [data-cpt]")].filter(c => c.checked).map(c => c.dataset.cpt);
+    if (!ch) { alert("복사할 채널을 골라주세요"); return; } if (!tg.length) { alert("넣을 달을 하나 이상 체크해 주세요"); return; }
+    const nm = { rate: "거래조건", cost: "비용배부분류", base: "기준정보" }, pre = cpRun(src, ch, tg, true);
+    if (!pre.length) { alert(`${src} 조건에 ${ch} 줄이 없어요`); return; }
+    if (!confirm(`${src} 조건의 [${ch}] 줄을 복사할까요?\n\n${pre.map(x => `· ${x.t} ${nm[x.k]}: ${x.add}줄 넣기${x.del ? ` (기존 ${x.del}줄 지우고)` : ""}`).join("\n")}\n\n다른 채널·시트는 그대로예요.`)) return;
+    const done = cpRun(src, ch, tg, false); const at = nowStr();
+    for (const y of tg) CONDM[y].savedAt = `${CONDM[y].savedAt} (+${ch} ← ${src}, ${at})`;
+    await DB.set("condm", CONDM);
+    for (const x of done) mstLog(x.k, "채널 조건 복사", `${ch}: ${src} → ${x.t}`, "", x.del ? `${x.del}줄` : "", `${x.add}줄`);
+    const live = tg.filter(y => (ls.get("dc_condFrom") || "") === y);
+    alert(`✅ 복사 완료\n${done.map(x => `· ${x.t} ${nm[x.k]} ${x.add}줄`).join("\n")}\n\n이제 보관함에서 ${tg.join("·")} 「🔄 다시 계산」 → 💾 저장 하면 반영돼요.${live.length ? `\n(지금 화면 조건이 ${live.join("·")}이면 그 달 조건 「불러오기」로 다시 불러와야 화면에도 반영)` : ""}`);
+    mstRender(); return;
+  }
   if (t.id === "cPickAll") { const cb = [...document.querySelectorAll("#cPickBox [data-cpk]")], on = !cb.every(c => c.checked); cb.forEach(c => c.checked = on); return; }
   if (t.id === "cPickGo") {
     const ks = [...document.querySelectorAll("#cPickBox [data-cpk]")].filter(c => c.checked).map(c => c.dataset.cpk);
