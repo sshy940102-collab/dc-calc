@@ -132,7 +132,7 @@ svg.ln text{font-size:11px;fill:var(--sub)}
 .stages button.on b{background:var(--red)}
 .stages .arr{align-self:center;color:#c9d0dc;padding:0 4px}
 .stg{display:none}
-body[data-stage="1"] #stage1,body[data-stage="2"] #stage2,body[data-stage="3"] #stage3,body[data-stage="4"] #stage4,body[data-stage="5"] #stage5,body[data-stage="6"] #stage6{display:block}
+body[data-stage="1"] #stage1,body[data-stage="2"] #stage2,body[data-stage="3"] #stage3,body[data-stage="4"] #stage4,body[data-stage="5"] #stage5,body[data-stage="6"] #stage6,body[data-stage="7"] #stage7{display:block}
 .mtw{overflow:auto;max-height:62vh;border:1px solid var(--line,#ddd);border-radius:8px}
 .mt{border-collapse:collapse;font-size:12px;white-space:nowrap}
 .mt th,.mt td{border:1px solid #e3e8f0;padding:3px 6px}
@@ -179,7 +179,8 @@ footer{text-align:center;color:var(--sub);font-size:11px;padding:20px}
   <button type="button" data-stage="3"><b>3</b>INSIGHT <small id="stg3s"></small></button><span class="arr">›</span>
   <button type="button" data-stage="5"><b>4</b>목표 진척 <small id="stg5s"></small></button><span class="arr" style="margin-left:14px">|</span>
   <button type="button" data-stage="4" class="chk"><b>※</b>기준정보 점검 <span id="stg4s"></span></button>
-  <button type="button" data-stage="6" class="chk"><b>📚</b>마스터 관리</button>
+  <button type="button" data-stage="6" class="chk"><b>📚</b>마스터 관리</button><span class="arr" style="margin-left:14px">|</span>
+  <button type="button" data-stage="7"><b>🏭</b>도매</button>
 </nav>
 <main>
  <div id="stage1" class="stg">
@@ -288,6 +289,7 @@ footer{text-align:center;color:var(--sub);font-size:11px;padding:20px}
  <div id="stage4" class="stg"><div id="fix"></div></div>
  <div id="stage5" class="stg"><div id="goal"></div></div>
  <div id="stage6" class="stg"><div id="mst"></div></div>
+ <div id="stage7" class="stg"><div id="whs"></div></div>
 </main>
 <footer>계산 로직은 기존 엑셀 수식과 동일 · 출고가/변동원가/운송비 = 기준정보, 율·금액 = 거래조건</footer>
 
@@ -1620,7 +1622,7 @@ function rptSheetXml(B, ttl) {
     const nLn = String(b.d.txt || "").split("\n").reduce((t, s) => t + Math.max(1, Math.ceil(s.length / 70)), 0), hh = Math.max(24, Math.ceil(nLn * 12.5 / 5) + 1);
     rows.forEach((x, i) => {
       const R0 = r + i; rowH[R0] = hh;
-      if (T) put(R0, 0, i ? "" : (b.lab === "합계" ? "전체 합계" : `${rptTeam(b.team) || b.team}팀 계`), S.team);
+      if (T) put(R0, 0, i ? "" : (b.tlab || (b.lab === "합계" ? "전체 합계" : `${rptTeam(b.team) || b.team}팀 계`)), S.team);
       put(R0, 1, i === 0 ? b.lab : i === 1 ? `~${b.d.Lx}일` : i === 2 ? b.d.tC : i === 3 ? `${pm}월 ${pct(b.d.tP)}` : "", i === 0 ? (T ? S.tot : S.ch) : i === 1 ? S.red : i === 2 ? S.pct : S.txt);
       put(R0, 2, x.lab, T ? S.tot : S.txt);
       const amt = x.typ === "amt", bad = v => v != null && Math.abs(v) >= 0.0005 && v * x.g < 0;
@@ -1674,13 +1676,17 @@ function rptZip(sheets, B) {
 // 전 채널 양식 TSV (같은 열 배치, 값은 표시 형식 텍스트) — 회사 PC에서 다운로드가 막힐 때 기존 양식에 붙여넣기용
 function rptAllTsv(R, title) {
   const B = rptBlocks(R); if (!B) return "";
+  return rptTsvOf(B, title);
+}
+function rptTsvOf(B, title) {
+  if (!B || !B.length) return "";
   const d0 = B[0].d, L = [[`■ ${title}`], ["", "", "", `${d0.pm}월`, "", "", "", `${d0.m}월`, "", "", "", "", "(관리원가 기준, 단위 : 백만원, %)"], ["팀", "채널", "구분", "Rolling", "실적", "진척율", "Rolling 대비", "Rolling", "실적", "진척율", "Rolling 대비", "전월 대비", "GAP 발생 사유 및 개선 필요사항"]];
   const q = s => /[\t\n"]/.test(s) ? `"${String(s).replace(/"/g, '""')}"` : s;
   for (const b of B) {
     if (b.d.err != null) continue;
     rptRows(b.d).forEach((x, i) => {
       const amt = x.typ === "amt", side = o => amt ? [m0(o.T), m0(o.A), pct(o.p), dpp(o.d)] : [pct(o.T), pct(o.A), "", dpp(o.d)];
-      L.push([i ? "" : (b.tot ? (b.lab === "합계" ? "전체 합계" : `${b.team} 계`) : b.team), i === 0 ? b.lab : i === 1 ? `~${b.d.Lx}일` : i === 2 ? pct(b.d.tC) : i === 3 ? `${d0.pm}월 ${pct(b.d.tP)}` : "", x.lab, ...side(x.P), ...side(x.Q), amt ? (x.dm > 0 ? "+" : "") + mil1(x.dm) : dpp(x.dm), i ? "" : q(b.d.txt)]);
+      L.push([i ? "" : (b.tot ? (b.tlab || (b.lab === "합계" ? "전체 합계" : `${b.team} 계`)) : b.team), i === 0 ? b.lab : i === 1 ? `~${b.d.Lx}일` : i === 2 ? pct(b.d.tC) : i === 3 ? `${d0.pm}월 ${pct(b.d.tP)}` : "", x.lab, ...side(x.P), ...side(x.Q), amt ? (x.dm > 0 ? "+" : "") + mil1(x.dm) : dpp(x.dm), i ? "" : q(b.d.txt)]);
     });
   }
   return L.map(r => r.join("\t")).join("\n");
@@ -2685,6 +2691,7 @@ function setStage(n) {
   document.body.dataset.stage = n; ls.set("dc_stage", n);
   if (String(n) === "3" && INS_DIRTY) { try { renderIns(); } catch (e) { console.error(e); } }
   if (String(n) === "6") setTimeout(() => { try { mstRender(); } catch (e) { console.error(e); } }, 0);
+  if (String(n) === "7") setTimeout(() => { try { whsRender(); } catch (e) { console.error(e); } }, 0);
   document.querySelectorAll("#stages button").forEach(b => b.classList.toggle("on", b.dataset.stage === String(n)));
   window.scrollTo(0, 0);
 }
@@ -3579,7 +3586,7 @@ $("#btnForget").onclick = async () => {
 };
 
 /* ================= 전체 저장 파일 (브라우저 저장소 → .json 파일, 다른 PC·기록 삭제 대비) ================= */
-const SAVE_DB_KEYS = ["pt", "refSrc", "rawSrc", "archive", "fix", "condm", "chglog", "rawIdx"];   // rawm(월별 로우 내용)은 별도 파일
+const SAVE_DB_KEYS = ["pt", "refSrc", "rawSrc", "archive", "fix", "condm", "chglog", "rawIdx", "whs"];   // rawm(월별 로우 내용)은 별도 파일
 const u8ToB64 = u => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
 const b64ToU8 = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
 const saveEnc = v => v instanceof Uint8Array ? { __u8: u8ToB64(v) } : v instanceof ArrayBuffer ? { __u8: u8ToB64(new Uint8Array(v)) }
@@ -3705,6 +3712,257 @@ $("#defCh").oninput = () => { ls.set("dc_defCh", $("#defCh").value); if (ST.raw.
   render();
   restore();
 })();
+
+/* ================= 🏭 도매 (2026-12-16) =================
+   도매는 이미 계산된 결과값(SKU 단위, "~N일" 누계)을 붙여넣어 📝 보고서와 같은 양식으로만 출력.
+   결과값·Rolling 모두 이 탭 전용 (IDB "whs") → 기존 매입 로우·목표·보관함·보고서와 완전히 독립 */
+let WHS = { act: {}, roll: {}, rollAt: null }, WSEL = { ym: ls.get("dc_whs_ym") || "", blk: ls.get("dc_whs_blk") || "ALL" }, WRPT = { tsv: "", txt: "" };
+const whsYm = (y, m) => `${y}-${String(m).padStart(2, "0")}`;
+const whsMd = ym => { const [y, m] = ym.split("-").map(Number); return new Date(y, m, 0).getDate(); };
+// 결과값·Rolling 공용 파서: 머리글 = 월 · (일자) · 경로구분 · 팀구분 · 경로세부1 · 경로세부2 · SKU코드 · SKU명 · 대카테고리 · 소카테고리 · 총매출 · DC · 장려금 · 판관비 · (비용) · 변동원가 · 운송비 · (공헌이익)
+function whsParse(txt, needDay) {
+  const g = parseTSV(txt).map(r => r.map(pVal));
+  for (let i = 0; i < Math.min(g.length, 20); i++) {
+    const h = (g[i] || []).map(norm), f = re => h.findIndex(v => re.test(v));
+    const ix = { mon: f(/^(월|기준월|연월|년월)$/), yr: f(/^(연도|년도|년)$/), day: f(/^(일자|경과일|기간)$/), route: f(/^경로구분$/), team: f(/^팀(구분|명)?$/), ch: f(/^(경로세부1|채널(명)?)$/), sub2: f(/^경로세부2$/),
+      code: f(/^(SKU코드|SKU|제품코드|자재코드)$/i), name: f(/^(SKU명|제품명|자재명)$/i), big: f(/대카테고리|대분류/), small: f(/소카테고리|소분류/),
+      s: f(/^총매출/), dc: f(/^DC(금액)?(\(.*\))?$/i), j: f(/^장려금/), p: f(/^판관비/), c: f(/^비용(계)?$/), vc: f(/^변동원가/), tr: f(/^(운송비|물류비)/), cm: f(/^(공헌이익|CM)(\(.*\))?$/i) };
+    if (ix.code < 0 || ix.s < 0 || ix.mon < 0 || ix.ch < 0) continue;
+    if (needDay && ix.day < 0) throw new Error("'일자' 열(예: ~14일)이 없어요 — 결과값은 몇 일까지 누계인지 필요해요");
+    const miss = ["dc", "j", "p", "vc", "tr"].filter(k => ix[k] < 0); if (miss.length) throw new Error("열이 없어요: " + miss.map(k => ({ dc: "DC", j: "장려금", p: "판관비", vc: "변동원가", tr: "운송비" })[k]).join(", "));
+    const u = unitOf(String(g[i][ix.s] ?? "")), N = (rr, k) => ix[k] >= 0 ? (num(rr[ix[k]]) ?? 0) * u : 0, T = (rr, k) => { const v = ix[k] >= 0 ? rr[ix[k]] : null; return v == null || v === 0 || v === "0" ? "" : gTxt(v); };
+    const now = new Date(), out = new Map(), bad = [], noCat = [], days = new Map(); let skip = 0;
+    for (let j = i + 1; j < g.length; j++) {
+      const rr = g[j]; if (!rr) continue; const cd = code(rr[ix.code]); if (!cd || /^(합계|소계|총계|계)$/.test(norm(cd))) continue;
+      const mo = goalMonth(rr[ix.mon]); if (!mo) { skip++; continue; }
+      let y = (ix.yr >= 0 ? yearV(rr[ix.yr]) : null) ?? mo.y; if (!y) y = now.getFullYear() - (mo.m > now.getMonth() + 2 ? 1 : 0);
+      const ym = whsYm(y, mo.m);
+      let L = null; if (ix.day >= 0) { const dv = rr[ix.day], dn = typeof dv === "number" ? dv : +((String(dv ?? "").match(/(\d+)\s*일?\s*$/) || [])[1]); L = dn >= 1 && dn <= 31 ? dn : null; if (needDay && !L) { skip++; continue; } }
+      const o = { ch: T(rr, "ch"), team: T(rr, "team"), route: T(rr, "route"), sub2: T(rr, "sub2"), code: cd, name: T(rr, "name"), big: catOf(T(rr, "big") || null), small: catOf(T(rr, "small") || null),
+        sales: N(rr, "s"), dc: N(rr, "dc"), jTot: N(rr, "j"), pTot: N(rr, "p"), vc: N(rr, "vc"), tr: N(rr, "tr") };
+      o.cost = o.dc + o.jTot + o.pTot; o.cm = o.sales - o.cost - o.vc - o.tr;
+      if (ix.cm >= 0 && num(rr[ix.cm]) != null && Math.abs(num(rr[ix.cm]) * u - o.cm) > 10) bad.push({ row: j + 1, ...o, given: num(rr[ix.cm]) * u });
+      if (ix.c >= 0 && num(rr[ix.c]) != null && Math.abs(num(rr[ix.c]) * u - o.cost) > 10) bad.push({ row: j + 1, ...o, givenC: num(rr[ix.c]) * u });
+      if (o.big === NOCAT && o.sales) noCat.push(o);
+      if (!out.has(ym)) out.set(ym, []); out.get(ym).push(o);
+      if (L) { const d = days.get(ym) || new Map(); d.set(L, (d.get(L) || 0) + 1); days.set(ym, d); }
+    }
+    const res = {}; for (const [ym, rows] of out) { const d = days.get(ym); res[ym] = { rows, L: d ? [...d].sort((a, b) => b[1] - a[1])[0][0] : null, Ls: d ? [...d.keys()] : [] }; }
+    return { months: res, bad, noCat, skip, u };
+  }
+  throw new Error("머리글을 못 찾았어요 — 월 · 경로세부1 · SKU코드 · 총매출 · DC · 장려금 · 판관비 · 변동원가 · 운송비 머리글 줄부터 복사해 주세요");
+}
+// Rolling: 채널·월별 합 + 대·소카·SKU (도매 결과값과 같은 분류 열 그대로 사용)
+function whsGoal(ym, chSet) {
+  const R = WHS.roll[ym]; if (!R) return null;
+  const G = R.rows.filter(g => chSet.has(gk(g.ch))); if (!G.length) return null;
+  const o = { S: 0, COST: 0, VC: 0, TR: 0, CM: 0, hasCM: true, sku: new Map(), cat: new Map(), chS: new Map() };
+  for (const g of G) {
+    o.S += g.sales; o.COST += g.cost; o.VC += g.vc; o.TR += g.tr; o.CM += g.cm;
+    const ck = gk(g.ch); o.chS.set(ck, (o.chS.get(ck) || 0) + g.sales);
+    const bk = gk(g.big), c = o.cat.get(bk) || { n: g.big, S: 0, COST: 0, VC: 0, sub: new Map() }; c.S += g.sales; c.COST += g.cost; c.VC += g.vc;
+    const sk = gk(g.small), q = c.sub.get(sk) || { n: g.small, S: 0 }; q.S += g.sales; c.sub.set(sk, q); o.cat.set(bk, c);
+    const k = o.sku.get(g.code) || { name: g.name, S: 0, CM: 0 }; k.S += g.sales; k.CM += g.cm; if (!k.name) k.name = g.name; o.sku.set(g.code, k);
+  }
+  o.cr = o.S ? o.COST / o.S : null; o.vcr = o.S ? o.VC / o.S : null; o.trr = o.S ? o.TR / o.S : null; o.cmr = o.S ? o.CM / o.S : null;
+  return o;
+}
+// 블록 1개 보고서 (chSet = 채널 gk 집합, teamTxt = 팀 계/도매 계면 부족 채널 줄)
+function whsData(ym, chSet, teamTxt) {
+  const pv = prevYm(ym), A = WHS.act[pv], B = WHS.act[ym];
+  if (!B) return { err: `${ym} 결과값이 없어요` };
+  if (!A) return { err: `전월(${pv}) 결과값이 없어요 — 전월·당월을 같이 붙여넣어 주세요` };
+  const [y, m] = ym.split("-").map(Number), [py, pm] = pv.split("-").map(Number);
+  const inS = r => chSet.has(gk(r.ch)), P = A.rows.filter(inS), Q = B.rows.filter(inS);
+  const Lp = A.L, Lc = B.L, mdP = whsMd(pv), mdC = whsMd(ym), tP = Lp / mdP, tC = Lc / mdC;
+  const a = total(P), b = total(Q), rt = (t, k) => t.sales ? t[k] / t.sales : null;
+  const gP = whsGoal(pv, chSet), gC = whsGoal(ym, chSet);
+  const RW = [
+    ["총매출", "amt", gP && gP.S, a.sales, gC && gC.S, b.sales, 1],
+    ["비용율", "rate", gP && gP.cr, rt(a, "cost"), gC && gC.cr, rt(b, "cost"), -1],
+    ["원가율", "rate", gP && gP.vcr, rt(a, "vc"), gC && gC.vcr, rt(b, "vc"), -1],
+    ["운송비율", "rate", gP && gP.trr, rt(a, "tr"), gC && gC.trr, rt(b, "tr"), -1],
+    ["공헌이익", "amt", gP ? gP.CM : null, a.cm, gC ? gC.CM : null, b.cm, 1],
+    ["CM%", "rate", gP && gP.cmr, rt(a, "cm"), gC && gC.cmr, rt(b, "cm"), 1]];
+  const cls = (d, g) => d == null || Math.abs(d) < 0.0005 ? "" : d * g > 0 ? "pos" : "neg";
+  const cells = (typ, T, X, t, g) => {
+    if (typ === "amt") { const p = T ? X / T : null, d = p != null ? p - t : null; return [[m0(T), ""], [m0(X), X < 0 ? "neg" : ""], [pct(p), ""], [dpp(d), cls(d, g)]]; }
+    const d = T != null && X != null ? X - T : null; return [[pct(T), ""], [pct(X), ""], ["", ""], [dpp(d), cls(d, g)]];
+  };
+  let body = ""; const tsv = [["", `${pm}월`, "", "", "", `${m}월`, "", "", "", "", "(관리원가 기준, 단위 : 백만원, %)"], ["구분", "Rolling", "現 실적", "진척율", "Rolling 대비", "Rolling", "現 실적", "진척율", "Rolling 대비", "전월 대비"]];
+  for (const [lab, typ, pT, pA, cT, cA, g] of RW) {
+    const Pc = cells(typ, pT, pA, tP, g), Qc = cells(typ, cT, cA, tC, g);
+    const dm = cA != null && pA != null ? cA - pA : null, dmT = typ === "amt" ? (dm > 0 ? "+" : "") + mil1(dm) : dpp(dm);
+    body += `<tr${lab === "공헌이익" || lab === "총매출" ? ' class="tot"' : ""}><td><b>${lab}</b></td>${[...Pc, ...Qc].map(([v, c]) => `<td class="n ${c}">${v}</td>`).join("")}<td class="n ${cls(dm, g)}">${dmT}</td></tr>`;
+    tsv.push([lab, ...Pc.map(x => x[0]), ...Qc.map(x => x[0]), dmT]);
+  }
+  // 1. 전월 동기간 대비 — 대카테고리 증감 (+ 소카테고리 3개), 백만 정수 합 맞춤
+  const byK = (rows, f) => { const mp = new Map(); for (const r of rows) { const k = f(r), o = mp.get(k) || { sales: 0 }; o.sales += r.sales || 0; mp.set(k, o); } return mp; };
+  const dif = (mp, mc) => [...new Set([...mp.keys(), ...mc.keys()])].map(k => ({ k, d: ((mc.get(k) || {}).sales || 0) - ((mp.get(k) || {}).sales || 0) }));
+  const kB = r => r.big, kS = r => r.big + "\u0001" + r.small, bP = byK(P, kB), bC = byK(Q, kB), sP = byK(P, kS), sC = byK(Q, kS);
+  const dS = b.sales - a.sales, T6 = r6(dS);
+  const top = dif(bP, bC).map(o => ({ ...o, r: r6(o.d) })).filter(o => o.r).sort((x, z) => Math.abs(z.d) - Math.abs(x.d)).slice(0, 7);
+  const parts = top.map(o => {
+    let s = `${shortLab(o.k)} ${sgn(o.r)}`;
+    const ss = dif(sP, sC).filter(x => x.k.startsWith(o.k + "\u0001")).map(x => ({ n: shortLab(x.k.split("\u0001")[1]), r: r6(x.d), d: x.d })).filter(x => x.r && Math.sign(x.r) === Math.sign(o.r)).sort((x, z) => Math.abs(z.d) - Math.abs(x.d)).slice(0, 3);
+    if (ss.length && !(ss.length === 1 && ss[0].r === o.r)) { const e = o.r - ss.reduce((t, x) => t + x.r, 0); s += `(${ss.map(x => `${x.n} ${sgn(x.r)}`).join(", ")}${e ? `, 기타 ${sgn(e)}` : ""})`; }
+    return s;
+  });
+  const e0 = T6 - top.reduce((t, o) => t + o.r, 0); if (e0) parts.push(`기타 ${sgn(e0)}`);
+  const spc = v => (v >= 0 ? "+" : "") + (v * 100).toFixed(1) + "%";
+  const dSp = a.sales ? dS / a.sales : null, tg = gP && gC && gP.S ? gC.S / gP.S - 1 : null;
+  const act = `매출 ${sgn(T6)}${dSp != null ? `(${spc(dSp)})` : ""} ${dS < 0 ? "감소" : "증가"}`;
+  const L1 = tg != null ? `전월 比 ${spc(tg)} ${tg < 0 ? "감소" : "증가"} 타겟${dSp != null && dSp < tg ? "이나" : " 대비"} ${act}` : `${act} (Rolling 없어 타겟 비교 불가)`;
+  const per = `${pm}/1~${Lp} vs ${m}/1~${Lc}`;
+  // 2. Rolling 대비: 現 추세예상 = 실적 ÷ 경과일 × 월일수
+  const fs = b.sales * mdC / Lc, fcm = b.cm * mdC / Lc;
+  const L2 = gC && gC.S ? `2. Rolling 대비 ${r6(fs - gC.S) < 0 ? "부족 " : r6(fs - gC.S) > 0 ? "초과 " : ""}Gap(백만) : 現 추세예상 매출 ${mil1(fs)} / 공헌이익 ${mil1(fcm)} / 달성율 매출 ${pct(fs / gC.S)}${gC.CM ? `·공헌이익 ${pct(fcm / gC.CM)}` : ""} (매출 ${sgn(r6(fs - gC.S))}, 공헌이익 ${sgn(r6(fcm - gC.CM))})`
+    : `2. Rolling 대비 Gap(백만) : ${m}월 Rolling 없음 · 現 추세예상 매출 ${mil1(fs)} / 공헌이익 ${mil1(fcm)}`;
+  const L = [`1. 전월 동기간 대비 Gap(백만, ${per}) : ${L1}`, `  - 매출 ${sgn(T6)} : ${parts.join(", ") || "변동 없음"}`, L2];
+  // ▷ 원인 (Rolling 대비)
+  if (gC && Q.length) {
+    const CIRC = ["①", "②", "③", "④", "⑤"];
+    if (teamTxt) {
+      const chs = [...new Set(Q.map(r => r.ch))];
+      const lag = chs.map(c => { const S = gC.chS.get(gk(c)) || 0, X = Q.filter(r => r.ch === c).reduce((t, r) => t + r.sales, 0); return { c, p: S ? X / S : null }; }).filter(o => o.p != null && o.p < tC - 0.05).sort((x, z) => x.p - z.p);
+      if (lag.length) L.push(`▷ 부족 채널(진척율) : ${lag.map(o => `${shortLab(o.c)} ${pct(o.p)}`).join(", ")}`);
+    }
+    const xA = new Map(); for (const r of Q) { const k = gk(r.big), o = xA.get(k) || { n: r.big, s: 0, cost: 0, vc: 0, sub: new Map() }; o.s += r.sales; o.cost += r.cost; o.vc += r.vc; const sk = gk(r.small), q = o.sub.get(sk) || { s: 0 }; q.s += r.sales; o.sub.set(sk, q); xA.set(k, o); }
+    const Z = { S: 0, COST: 0, VC: 0, sub: new Map() }, Zx = { s: 0, cost: 0, vc: 0, sub: new Map() };
+    const cats = [...new Set([...gC.cat.keys(), ...xA.keys()])].map(k => { const g = gC.cat.get(k) || Z, x = xA.get(k) || Zx; return { n: shortLab(g.n || x.n), g, x, p: g.S ? x.s / g.S : null, short: g.S * tC - x.s, cr: g.S ? g.COST / g.S : null, vr: g.S ? g.VC / g.S : null }; });
+    const As = cats.reduce((t, o) => t + o.x.s, 0);
+    const lagC = cats.filter(o => o.p != null && o.p < tC - 0.05 && r6(o.short) > 0).sort((x, z) => z.short - x.short).slice(0, 4);
+    if (lagC.length) {
+      L.push(`▷ 매출부족 (진척율, 부족액 백만 = Rolling × 시간진척 ${pct(tC)} − 실적)`);
+      lagC.forEach((o, i) => {
+        const subs = [...o.g.sub].map(([sk, gs]) => { const xs = o.x.sub.get(sk) || { s: 0 }; return { n: shortLab(gs.n), p: gs.S ? xs.s / gs.S : null, short: gs.S * tC - xs.s }; })
+          .filter(s => s.p != null && s.p < tC - 0.05 && r6(s.short) > 0).sort((x, z) => z.short - x.short).slice(0, 3);
+        const one = subs.length === 1 && subs[0].n === o.n;
+        L.push(`  ${CIRC[i]} ${o.n} 매출 부진 ${pct(o.p)} (${sgn(-r6(o.short))})${subs.length && !one ? ` : ${subs.map(s => `${s.n} ${pct(s.p, 0)}(${sgn(-r6(s.short))})`).join(", ")}` : ""}`);
+      });
+    }
+    const rateGap = (aK, rK, gK) => {
+      const base = cats.filter(o => o[rK] != null), Sr = base.reduce((t, o) => t + o.g.S, 0), roll = Sr ? base.reduce((t, o) => t + o.g[gK], 0) / Sr : null;
+      if (roll == null || !As) return null;
+      const ac = cats.reduce((t, o) => t + o.x[aK], 0) / As, mix = cats.reduce((t, o) => t + (o.x.s / As) * (o[rK] ?? roll), 0) - roll;
+      const tp = cats.filter(o => o.x.s > 0 && o[rK] != null).map(o => ({ n: o.n, a: o.x[aK] / o.x.s, r: o[rK], e: (o.x[aK] - o[rK] * o.x.s) / As })).filter(o => o.e >= 0.0005).sort((x, z) => z.e - x.e).slice(0, 2);
+      return { act: ac, roll, d: ac - roll, mix, inn: ac - roll - mix, top: tp };
+    };
+    const CR = rateGap("cost", "cr", "COST");
+    if (CR && CR.d >= 0.0005) {
+      L.push(`▷ 비용초과 : 비용율 ${pct(CR.act)} (Rolling ${pct(CR.roll)}, ${dpp(CR.d)}) · 전월 比 ${[["DC", "dc"], ["장려금", "jTot"], ["판관비", "pTot"]].map(([n, k]) => `${n} ${dpp(rt(b, k) - rt(a, k))}`).join(", ")}`);
+      if (CR.top.length) L.push(`  ① 카테고리 비용율 ↑ : ${CR.top.map(o => `${o.n} ${pct(o.a)}(Rolling ${pct(o.r)}) ${dpp(o.e)} 영향`).join(", ")}`);
+      if (Math.abs(CR.mix) >= 0.0005) L.push(`  ${CR.top.length ? "②" : "①"} 매출 구성(P-mix) 영향 ${dpp(CR.mix)}`);
+    }
+    const VR = rateGap("vc", "vr", "VC");
+    if (VR && VR.d >= 0.0005) {
+      const big3 = cats.filter(o => o.g.S > 0).sort((x, z) => z.g.S - x.g.S).slice(0, 3);
+      L.push(`▷ 원가율 초과 : 원가율 ${pct(VR.act)} (Rolling ${pct(VR.roll)}, ${dpp(VR.d)})`);
+      L.push(`  ① P-mix 변경에 따른 원가율 Impact ${dpp(VR.mix)}${big3.length > 1 ? ` (매출 진척율 ${big3.map(o => `${o.n} ${pct(o.p)}`).join(" / ")})` : ""}`);
+      if (Math.abs(VR.inn) >= 0.0005) L.push(`  ② 카테고리 내 원가율 변동 ${dpp(VR.inn)}${VR.top.length ? ` : ${VR.top.map(o => `${o.n} ${pct(o.a)}(Rolling ${pct(o.r)})`).join(", ")}` : ""}`);
+    }
+  }
+  // 점검 품목 (SKU)
+  const skuAgg = rows => { const mp = new Map(); for (const r of rows) { const o = mp.get(r.code) || { name: r.name, s: 0, cm: 0 }; o.s += r.sales; o.cm += r.cm; mp.set(r.code, o); } return mp; };
+  const AC = skuAgg(Q), AP = skuAgg(P);
+  if (gC && gC.sku.size) {
+    const cand = [...gC.sku].filter(([, g]) => g.S > 0).map(([cd, g]) => { const x = AC.get(cd) || { s: 0, cm: 0 }; return { n: g.name || x.name || cd, S: g.S, CMT: g.CM, A: x.s, CM: x.cm, p: x.s / g.S, short: g.S * tC - x.s, pa: (AP.get(cd) || { s: 0 }).s }; });
+    const lag = cand.filter(o => o.p < tC - 0.05).sort((x, z) => z.short - x.short).slice(0, 6);
+    const ln = o => `  - ${o.n} (${m0(o.S)}/${m0(o.A)}, ${pct(o.p, 0)}) · CM율 Rolling ${pct(o.S ? o.CMT / o.S : null, 0)} / 실적 ${pct(o.A ? o.CM / o.A : null, 0)} · 전월 동기간 대비 매출 ${sgn(r6(o.A - o.pa))}${o.A > 0 && o.CM < 0 ? " ⚠ CM율 마이너스 → 매출↑ 시 CM↓" : ""}`;
+    L.push("", `▷ Rolling 달성 위한 잔여기간 점검 품목 : 진척율이 시간진척(${pct(tC)})보다 5%p 이상 낮은 SKU, 부족액 큰 순 (목표/실적 백만, 진척율)`, ...(lag.length ? lag.map(ln) : ["  - 해당 없음"]));
+    const negs = cand.filter(o => o.A >= 1e6 && o.CM < 0 && !lag.includes(o)).sort((x, z) => x.CM - z.CM).slice(0, 3);
+    if (negs.length) L.push("", "▷ CM율 마이너스 품목 (매출이 늘수록 공헌이익 감소)", ...negs.map(ln));
+  } else L.push("", `▷ 점검 품목: ${m}월 Rolling이 있어야 나와요 (② Rolling 칸에 붙여넣기)`);
+  L.push("", "√ 요약 : ");
+  const txt = L.join("\n");
+  return { RW, tP, tC, Lx: Lc, Lp, pm, m, py, y, body, tsv, txt, gP, gC, a, b };
+}
+// 블록 목록: 채널 → 팀 계 (팀마다) → 도매 계
+function whsBlocks(ym) {
+  const B = WHS.act[ym]; if (!B) return [];
+  const teams = new Map(); for (const r of B.rows) { const t = r.team || "도매"; if (!teams.has(t)) teams.set(t, new Set()); teams.get(t).add(r.ch); }
+  const P = WHS.act[prevYm(ym)]; if (P) for (const r of P.rows) { const t = r.team || "도매"; if (!teams.has(t)) teams.set(t, new Set()); teams.get(t).add(r.ch); }
+  const out = [], all = new Set();
+  for (const t of [...teams.keys()].sort()) {
+    const chs = [...teams.get(t)].sort(); chs.forEach(c => all.add(gk(c)));
+    for (const c of chs) out.push({ key: "C:" + c, team: t, lab: shortLab(c), chs: new Set([gk(c)]) });
+    out.push({ key: "T:" + t, team: t, lab: "팀 계", tot: true, chs: new Set(chs.map(gk)), teamTxt: chs.length > 1 });
+  }
+  out.push({ key: "ALL", team: "도매", lab: "도매 계", tlab: "도매 합계", tot: true, chs: all, teamTxt: true });
+  return out;
+}
+const whsBlkLab = b => b.key === "ALL" ? "도매 계" : b.tot ? `${rptTeam(b.team)}팀 계` : `${rptTeam(b.team)} · ${b.lab}`;
+function whsRender() {
+  const box = $("#whs"); if (!box) return;
+  const yms = Object.keys(WHS.act).sort(), okYm = yms.filter(ym => WHS.act[prevYm(ym)]);
+  if (!okYm.includes(WSEL.ym)) WSEL.ym = okYm[okYm.length - 1] || yms[yms.length - 1] || "";
+  const rYms = Object.keys(WHS.roll).sort();
+  const chip = (ym, o, kind) => `<span class="chip ok">${ym}${o.L ? ` · ~${o.L}일` : ""} · ${o.rows.length.toLocaleString()}줄 · 매출 ${mil1(o.rows.reduce((t, r) => t + r.sales, 0))} <a href="#" data-wdel="${kind}:${ym}" title="이 달 지우기" style="color:var(--red);text-decoration:none">✕</a></span>`;
+  let h = `<div class="grid" style="margin-top:4px">
+    <section class="card"><h2><span class="step">①</span>도매 결과값 <small class="muted" style="font-weight:400">전월·당월 같이 · ~N일 누계</small></h2>
+      <div class="help">머리글(월·일자·경로구분·팀구분·경로세부1·경로세부2·SKU코드·SKU명·대카테고리·소카테고리·총매출·DC·장려금·판관비·비용·변동원가·운송비·공헌이익)부터 통째로 복사 → 붙여넣기 → 「읽기」. 붙여넣은 달만 바뀌고 다른 달은 그대로.</div>
+      <textarea id="wAct" spellcheck="false" placeholder="여기에 Ctrl+V" style="width:100%;height:110px;font:12px/1.4 Consolas,monospace;white-space:pre;margin-top:6px"></textarea>
+      <div class="row" style="margin-top:6px"><button type="button" id="wActGo">읽기</button><span class="muted" id="wActMsg"></span></div>
+      <div class="chips">${yms.map(ym => chip(ym, WHS.act[ym], "act")).join("") || '<span class="muted">아직 없음</span>'}</div></section>
+    <section class="card"><h2><span class="step">②</span>도매 Rolling <small class="muted" style="font-weight:400">월 전체 목표 · 기존 목표와 별개</small></h2>
+      <div class="help">같은 열 구조(월·경로세부1·SKU코드·대/소카테고리·총매출·DC·장려금·판관비·변동원가·운송비, 일자 열 없어도 됨)로 붙여넣기. 여러 달 한 번에 OK.</div>
+      <textarea id="wRoll" spellcheck="false" placeholder="여기에 Ctrl+V" style="width:100%;height:110px;font:12px/1.4 Consolas,monospace;white-space:pre;margin-top:6px"></textarea>
+      <div class="row" style="margin-top:6px"><button type="button" id="wRollGo">읽기</button><span class="muted" id="wRollMsg"></span></div>
+      <div class="chips">${rYms.map(ym => chip(ym, WHS.roll[ym], "roll")).join("") || '<span class="muted">아직 없음</span>'}</div></section>
+  </div><div class="help" style="margin:6px 2px">이 탭 자료는 이 PC 브라우저에 저장되고, 1단계 「☁ 온라인 저장」 때 같이 올라가요. 일자별 Simulation 계산·보관함·📝 보고서에는 영향 없음.</div>`;
+  const W = []; (WHS.warn || []).forEach(w => W.push(w));
+  if (!WSEL.ym || !WHS.act[WSEL.ym]) { box.innerHTML = h + `<div class="card empty" style="margin-top:12px">① 도매 결과값을 붙여넣으면 보고서가 나와요</div>`; whsBind(); return; }
+  const BL = whsBlocks(WSEL.ym); if (!BL.some(b => b.key === WSEL.blk)) WSEL.blk = "ALL";
+  const blk = BL.find(b => b.key === WSEL.blk), d = whsData(WSEL.ym, blk.chs, blk.teamTxt);
+  if (d.err) { box.innerHTML = h + `<div class="card empty" style="margin-top:12px">${esc(d.err)}</div>`; whsBind(); return; }
+  if (!d.gC) W.push(`${d.m}월 Rolling 없음 → ② 칸에 붙여넣으면 Rolling·진척율·점검 품목이 채워져요`); if (!d.gP) W.push(`${d.pm}월 Rolling 없음`);
+  const Ls = WHS.act[WSEL.ym].Ls || []; if (Ls.length > 1) W.push(`${WSEL.ym} 일자 값이 섞여 있어요 (${Ls.map(x => "~" + x + "일").join(", ")}) → 가장 많은 ~${d.Lx}일 기준`);
+  WRPT = { tsv: d.tsv.map(r => r.join("\t")).join("\n") + "\n\nGAP 발생 사유 및 개선 필요사항\n" + d.txt, txt: d.txt };
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`;
+  h += `<section class="card" style="margin-top:12px"><h2>🏭 도매 보고서 <small>${esc(whsBlkLab(blk))} · ${d.pm}/1~${d.Lp} vs ${d.m}/1~${d.Lx} · 백만원 · 관리원가 기준</small></h2>
+    <div class="toolbar" style="margin:0 0 8px"><label class="f" style="flex-direction:row;align-items:center;gap:6px">기준월 <select id="wYm">${okYm.map(ym => opt(ym, ym, WSEL.ym)).join("")}</select></label>
+      <label class="f" style="flex-direction:row;align-items:center;gap:6px">구분 <select id="wBlk">${[BL[BL.length - 1], ...BL.slice(0, -1)].map(b => opt(b.key, whsBlkLab(b), WSEL.blk)).join("")}</select></label>
+      <span class="sp"></span><label class="f" style="flex-direction:row;align-items:center;gap:6px">보고서 제목 <input type="text" id="wTitle" value="${esc(ls.get("dc_whs_title") || "도매 Account별 매출/비용/이익 현황")}" style="width:240px"></label>
+      <button type="button" id="wXl">📥 엑셀 다운로드 (도매 전체·보고 양식)</button><button type="button" class="sec" id="wAll">📋 전체 양식 복사</button><button type="button" class="sec" id="wTsv">📋 이 구분 표+문구 복사</button><button type="button" class="sec" id="wTxt">📋 문구만 복사</button><span class="muted" id="wMsg"></span></div>
+    ${W.length ? `<div class="warnbox" style="margin-bottom:8px">${W.map(w => `<div>⚠️ ${w}</div>`).join("")}</div>` : ""}
+    <div class="tw"><table><thead><tr><th rowspan="2">구분</th><th colspan="4">${d.pm}월 (${d.pm}/1~${d.Lp} · 시간진척 ${pct(d.tP)})</th><th colspan="4">${d.m}월 (${d.m}/1~${d.Lx} · 시간진척 ${pct(d.tC)})</th><th rowspan="2">전월 대비</th></tr>
+    <tr><th>Rolling</th><th>現 실적</th><th>진척율</th><th>Rolling 대비</th><th>Rolling</th><th>現 실적</th><th>진척율</th><th>Rolling 대비</th></tr></thead><tbody>${d.body}</tbody></table></div>
+    <div class="help" style="margin:6px 0 10px">진척율 = 실적 ÷ 월 Rolling · 금액의 Rolling 대비 = 진척율 − 시간진척(경과일 ÷ 월일수) · 율의 Rolling 대비 = 실적율 − Rolling율 · 비용 = DC + 장려금 + 판관비 · 공헌이익 = 총매출 − 비용 − 변동원가 − 운송비</div>
+    <h3 style="margin:10px 0 6px;font-size:14px">GAP 발생 사유 및 개선 필요사항 <small class="muted">(자동 작성 — 원인·대책은 직접 보완)</small></h3>
+    <pre style="white-space:pre-wrap;background:#f7f8fb;border:1px solid var(--line);border-radius:6px;padding:10px;font:13px/1.6 inherit;margin:0">${esc(d.txt)}</pre></section>`;
+  box.innerHTML = h; whsBind();
+}
+function whsBlocksD(ym) { return whsBlocks(ym).map(b => ({ team: b.team, lab: b.lab, tlab: b.tlab, tot: b.tot, d: whsData(ym, b.chs, b.teamTxt) })).filter(b => !b.d.err); }
+async function whsSave() { await DB.set("whs", WHS); }
+function whsBind() {
+  const rd = async (id, kind) => {
+    const ta = $("#" + id), msg = $("#" + id + "Msg"), t = ta.value; if (!t.trim()) { msg.textContent = "붙여넣은 내용이 없어요"; return; }
+    try {
+      const o = whsParse(t, kind === "act"), ks = Object.keys(o.months).sort(); if (!ks.length) throw new Error("읽은 줄이 없어요");
+      for (const ym of ks) WHS[kind][ym] = o.months[ym];
+      if (kind === "roll") WHS.rollAt = new Date().toISOString();
+      const w = []; if (o.bad.length) w.push(`${kind === "act" ? "결과값" : "Rolling"} ${o.bad.length}줄은 붙여넣은 비용/공헌이익이 계산값(DC+장려금+판관비, 매출−비용−원가−운송비)과 10원 넘게 달라요 (예: ${esc(o.bad[0].name || o.bad[0].code)} ${o.bad[0].row}행) → 계산값 사용`);
+      if (o.noCat.length) w.push(`대·소카테고리가 비어 있는(0) 줄 ${o.noCat.length}개 → (미분류)로 집계: ${o.noCat.slice(0, 3).map(r => esc(r.name || r.code)).join(", ")}${o.noCat.length > 3 ? " 외" : ""}`);
+      WHS.warn = w; await whsSave(); ta.value = "";
+      whsRender(); const m2 = $("#" + id + "Msg"); if (m2) m2.textContent = `✅ ${ks.join(", ")} 읽음 (${ks.map(k => o.months[k].rows.length).reduce((x, y) => x + y, 0).toLocaleString()}줄${o.skip ? `, 건너뜀 ${o.skip}` : ""})`;
+    } catch (e) { msg.textContent = "❌ " + e.message; }
+  };
+  $("#wActGo").onclick = () => rd("wAct", "act"); $("#wRollGo").onclick = () => rd("wRoll", "roll");
+  document.querySelectorAll("[data-wdel]").forEach(a => a.onclick = async e => { e.preventDefault(); const [k, ym] = a.dataset.wdel.split(":"); if (!confirm(`${k === "act" ? "결과값" : "Rolling"} ${ym}을 지울까요?`)) return; delete WHS[k][ym]; await whsSave(); whsRender(); });
+  const y = $("#wYm"); if (y) y.onchange = () => { WSEL.ym = y.value; ls.set("dc_whs_ym", y.value); whsRender(); };
+  const bk = $("#wBlk"); if (bk) bk.onchange = () => { WSEL.blk = bk.value; ls.set("dc_whs_blk", bk.value); whsRender(); };
+  const ttl = () => { const v = ($("#wTitle") || {}).value || "도매 Account별 매출/비용/이익 현황"; ls.set("dc_whs_title", v); return v; }, msg = $("#wMsg");
+  const xl = $("#wXl"); if (xl) xl.onclick = () => {
+    try { const B = whsBlocksD(WSEL.ym); if (!B.length) { alert("보고서 자료가 없어요"); return; }
+      const o = rptZip([{ name: "도매", xml: rptSheetXml(B, `■ ${ttl()}`) }], B), nm = `도매_보고서_${B[0].d.pm}월vs${B[0].d.m}월_${B[0].d.Lx}일.xlsx`;
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([o.bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })); a.download = nm; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); if (msg) msg.textContent = `✅ ${nm}`; }
+    catch (e) { alert("엑셀 만들기 실패: " + e.message); }
+  };
+  const al = $("#wAll"); if (al) al.onclick = async () => { await copyBig(rptTsvOf(whsBlocksD(WSEL.ym), ttl()), al); if (msg) msg.textContent = "✅ 전체 양식 복사됨 → 엑셀 A1에 붙여넣기"; };
+  const t = $("#wTsv"); if (t) t.onclick = async () => { await copyBig(WRPT.tsv, t); if (msg) msg.textContent = "✅ 복사됨 → 엑셀 A1에 붙여넣기"; };
+  const x = $("#wTxt"); if (x) x.onclick = async () => { await copyBig(WRPT.txt, x); if (msg) msg.textContent = "✅ 문구 복사됨"; };
+}
+DB.get("whs").then(v => { if (v && v.act) WHS = { roll: {}, ...v }; if (document.body.dataset.stage === "7") whsRender(); });
 </script>
 </body>
 </html>
