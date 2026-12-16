@@ -86,6 +86,7 @@ table.mft th:first-child,table.mft td:first-child{text-align:left}
 table.mft tr.tot td{font-weight:600}
 /* 7 보고서 */
 .rpt td{vertical-align:top}
+.rpt tr.lv0 td{background:#c9d6ec;font-weight:700}
 .rpt tr.lv1 td{background:#dbe4f3;font-weight:700}
 .rpt tr.lv2 td{background:#e9eef7;font-weight:700}
 .rpt tr.lv3 td{background:#f4f6fa;font-weight:600}
@@ -436,7 +437,7 @@ button{background:var(--accent);border-radius:8px}button.sec{background:#f1f5f9;
   </div>
 </section><section id="stage7" class="stg">
   <div class="card" style="padding:14px 18px">
-    <h2 id="rptH">📝 보고서 (채널) · Account × Category <small>26년 연간 vs 27년 연간 (누계) · 부문합 → 팀계 → 채널합 → 채널×대분류 · 백만원</small></h2>
+    <h2 id="rptH">📝 보고서 (채널) · Account × Category <small>26년 연간 vs 27년 연간 (누계) · 본부합 → 부문합 → 팀계 → 채널합 → 채널×대분류 · 백만원</small></h2>
     <div class="help">
       <b>진단</b> ① 비용율↑ + 매출↓ · ② 비용율↑ + 매출 증가율 &lt; 상위(채널합 등) 증가율 (상위가 역성장이면 0%) · ③ 비용율↓(동일) + 매출↓로 CM↓ &nbsp;|&nbsp;
       <b>추진방향</b> 진단 아님 + 비용율↓(동일) + CM↑ ((검증필요) = 매출 증가율이 상위보다 10%p 이상 높음) · 나머지 = 기타<br>
@@ -2214,7 +2215,10 @@ function rptData(md) {
     const nT = add(node(1, ["전사", "", ""], "", X.leaves, null));
     if (un === "sm") for (const [g, Lg] of grp(X.leaves, I.big)) { const ng = add(node(2, ["전사", "", ""], g, Lg, nT)); ng.big = g; for (const [s, Ls] of grp(Lg, ci)) { const n = add(node(4, ["전사", "", ""], s, Ls, ng)); n.big = g; } }
     else for (const [g, Lg] of grp(X.leaves, ci)) { const n = add(node(4, ["전사", "", ""], g, Lg, nT)); n.big = g; }
-  } else for (const [b, Lb] of grp(X.leaves, I.b)) {
+  } else {
+    // 영업본부 합계 (2026-12-16 사용자: 도매·유통·EC·FS 합계 줄) — 부문이 2개 이상일 때 맨 위
+    if (I.b >= 0 && new Set(X.leaves.map(L => L.d[I.b])).size > 1) { tot.org = ["영업본부", "", ""]; add(tot); }
+    for (const [b, Lb] of grp(X.leaves, I.b)) {
     const nb = I.b >= 0 ? add(node(1, [b, "", ""], "", Lb, tot)) : tot;
     if (md === "b") { for (const [g, Lg] of grp(Lb, ci)) add(node(4, [b, "", ""], g, Lg, nb)); continue; }
     for (const [t, Lt] of grp(Lb, I.t)) {
@@ -2225,7 +2229,7 @@ function rptData(md) {
         for (const [g, Lg] of grp(Lc, ci)) add(node(4, [b, t, c], g, Lg, nc));
       }
     }
-  }
+  } }
   const R = { md, vw, un, ci, ki, kn, oi, X, X0, I, ex: ef ? rptExTxt() : "", tot, rows, y0, y1, nA: monthsOf(X, y0).length, nB: monthsOf(X, y1).length, mon: isMonthly(X) };
   for (const n of rows) n.R = R; tot.R = R;
   return (RPT.data = RPT.data || {})[ck] = R;
@@ -2440,7 +2444,7 @@ const rptSkuNm = s => { let t = String(s || "").replace(/^\s*\d{5,}\s+/, "").rep
 /* 줄 1 = IN, 줄 2 = OUT (유지는 표시 안 함) · 대표 SKU 2개 + 외 n */
 const rptIOTxt = n => { const o = rptIO(n), f = (nm, x) => `${nm} ${x.n}개 · 매출 ${fD(x.dS)} · CM ${fD(x.dM)} (${x.top.slice(0, 2).map(([k, v]) => `${rptSkuNm(k)} ${fD(v.dS)}`).join(", ")}${x.n > 2 ? ` 외 ${x.n - 2}` : ""})`; return [o.I.n ? f("IN", o.I) : "", o.O.n ? f("OUT", o.O) : ""]; };
 const rptHasIO = n => { const o = rptIO(n); return o.I.n + o.O.n > 0; };
-const rptOrgCells = n => rptR(n).vw === "prd" ? (n.lv === 1 ? ["전사", "전사합", "", ""] : n.lv === 2 ? ["전사", n.cat, "대분류합", ""] : rptR(n).un === "sm" ? ["전사", n.big, n.cat, ""] : ["전사", n.cat, "", ""]) : n.lv === 1 ? [n.org[0], "부문합", "부문합", "부문합"] : n.lv === 2 ? [n.org[0], n.org[1], "팀계", "팀계"] : n.lv === 3 ? [n.org[0], n.org[1], n.org[2], "채널합"] : [n.org[0], n.org[1], n.org[2], n.cat];
+const rptOrgCells = n => rptR(n).vw === "prd" ? (n.lv === 1 ? ["전사", "전사합", "", ""] : n.lv === 2 ? ["전사", n.cat, "대분류합", ""] : rptR(n).un === "sm" ? ["전사", n.big, n.cat, ""] : ["전사", n.cat, "", ""]) : n.lv === 0 ? ["영업본부", "본부합", "본부합", "본부합"] : n.lv === 1 ? [n.org[0], "부문합", "부문합", "부문합"] : n.lv === 2 ? [n.org[0], n.org[1], "팀계", "팀계"] : n.lv === 3 ? [n.org[0], n.org[1], n.org[2], "채널합"] : [n.org[0], n.org[1], n.org[2], n.cat];
 const rptDgTxt = n => RPT_LB[n.dg] + (n.warn ? " (검증필요)" : "");
 const rptMemo = k => RPT.memo[k] || { t: "", ok: false };
 function rptPass(n, ignoreF) {
@@ -2469,7 +2473,7 @@ function renderRpt() {
   const out = $("#rptOut"); if (!out) return;
   const bi = $("#rptBase"); if (bi && !bi.value) { let s = ""; try { s = localStorage.getItem("cc2_rptBase") || ""; } catch (e) {} bi.value = s || (DC0 ? `${yl(DC0.y0)} 1~9월 Actual + 10~12월 계획, ${yl(DC0.y1)} 사업계획 최종` : ""); }
   { const rb = $("#rsBtns"); if (rb) rb.style.display = RPT.mode === "b" ? "inline-flex" : "none"; }
-  $("#rptH").innerHTML = RPT.mode === "b" ? "📋 보고서 (부문) · Division × Category <small>26년 연간 vs 27년 연간 (누계) · 부문합 → 부문×대분류 · 백만원 · 기여도·자동 줄은 부문 기준</small>" : RPT.mode === "t" ?"📝 보고서 (팀) · Team × Category <small>26년 연간 vs 27년 연간 (누계) · 부문합 → 팀계 → 팀×대분류 · 백만원 · 기여도·자동 줄은 팀 기준</small>" : "📝 보고서 (채널) · Account × Category <small>26년 연간 vs 27년 연간 (누계) · 부문합 → 팀계 → 채널합 → 채널×대분류 · 백만원</small>";
+  $("#rptH").innerHTML = RPT.mode === "b" ? "📋 보고서 (부문) · Division × Category <small>26년 연간 vs 27년 연간 (누계) · 본부합 → 부문합 → 부문×대분류 · 백만원 · 기여도·자동 줄은 부문 기준</small>" : RPT.mode === "t" ?"📝 보고서 (팀) · Team × Category <small>26년 연간 vs 27년 연간 (누계) · 본부합 → 부문합 → 팀계 → 팀×대분류 · 백만원 · 기여도·자동 줄은 팀 기준</small>" : "📝 보고서 (채널) · Account × Category <small>26년 연간 vs 27년 연간 (누계) · 본부합 → 부문합 → 팀계 → 채널합 → 채널×대분류 · 백만원</small>";
   const R = rptData();
   if (!R) { out.innerHTML = '<div class="empty">1단계에서 자료를 붙여넣어 주세요</div>'; $("#rptChips").innerHTML = ""; $("#rptProg").innerHTML = ""; $("#rptVw").innerHTML = ""; return; }
   { const un = R.X.dims[R.ci] || "대분류", on = R.md === "b" ? "부문" : R.md === "t" ? "팀" : "채널";
@@ -2575,7 +2579,7 @@ function xSheet(rowsX, nC, lastR, hr, widths, grid, paper, hideG, brks) {   // p
 const xCell = (r, c, v, s) => { const ref = colL(c) + r; if (v == null || v === "") return `<c r="${ref}" s="${s}"/>`; if (typeof v === "number") return isFinite(v) ? `<c r="${ref}" s="${s}"><v>${v}</v></c>` : `<c r="${ref}" s="${s}"/>`; return `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${xe(v)}</t></is></c>`; };
 function rptXlsx(onlyShown) {
   const R = rptData(), S = xStyleBook(), sty = S.sty, sty0 = S.sty;
-  const LVBG = ["", "DBE4F3", "E9EEF7", "F4F6FA", ""], DGBG = { "1": "FDECEC", "2": "FDECEC", "3": "FDECEC", G: "E8F5E9" };
+  const LVBG = ["C9D6EC", "DBE4F3", "E9EEF7", "F4F6FA", ""], DGBG = { "1": "FDECEC", "2": "FDECEC", "3": "FDECEC", G: "E8F5E9" };
   const list = onlyShown ? R.rows.filter(n => rptPass(n)) : R.rows;
   const y0 = yl(R.y0), y1 = yl(R.y1), base = ($("#rptBase") && $("#rptBase").value.trim()) || `${y0} vs ${y1}`;
   // 열 순서 (임원 보고용): 조직·지표 → 숫자(26·27·증감·증감율·기여도) → 진단 → 증감분석(작성) → 근거(Impact·내용·비용세부·IN/OUT) → 관리(확인·구분)
@@ -2584,7 +2588,7 @@ function rptXlsx(onlyShown) {
   X.push(`<row r="1" ht="24" customHeight="1">${xCell(1, 0, R.vw === "prd" ? `□ ${y0} 대비 ${y1} ${R.un === "sm" ? "Sub-category" : "Category"} x ${R.md === "b" ? "Division" : R.md === "t" ? "Team" : "Account"} 분석 (전사 제품 기준)` : `□ ${y0} 대비 ${y1} ${R.md === "b" ? "Division" : R.md === "t" ? "Team" : "Account"} x ${R.un === "sm" ? "Sub-category" : "Category"} 분석`, sty({ b: 1, sz: 14, c: "1F3864" }))}</row>`);
   X.push(`<row r="2" ht="18" customHeight="1">${xCell(2, 0, `(기준 : ${base} / 단위 : 백만,%${R.ex ? ` / 제외 : ${R.ex}` : ""})`, sty({ c: R.ex ? "C00000" : "5B6577" }))}</row>`);
   X.push(`<row r="${hr}" ht="30" customHeight="1">${head.map((h, i) => xCell(hr, i, h, sty({ b: 1, c: "FFFFFF", bg: "1F3864", h: "center", w: 1 }))).join("")}</row>`);
-  const BDL = ["", "T", "t", "t", "h"];
+  const BDL = ["T", "T", "t", "t", "h"];
   const met = [["총매출", "S", 0], ["비용(%)", "c", 1], ["원가(%)", "v", 1], ["공헌이익", "M", 0], ["(%)", "m", 1]];
   const bStart = [];
   // 글자 잘림 방지 (사용자 2026-12-01): 글 칸 폭 = 실제 글 길이에 맞춤 (상한까지), 상한 넘는 칸만 글자 축소(shrinkToFit)
@@ -2623,7 +2627,7 @@ function rptXlsx(onlyShown) {
       const gr = isR ? "" : m.st === "N" ? "신규" : m.st === "X" ? "종료" : Math.abs(m.a[k]) > 1e-9 ? (m.b[k] - m.a[k]) / Math.abs(m.a[k]) : "-";
       const sgn = (v, th) => typeof v !== "number" || Math.abs(v) < (th || 0.05) ? "" : v < 0 ? "C00000" : "2E7D32";
       const cells = [
-        ...oc.map((v, i) => tc(v, { col: i, rep: 1, c: /^(부문합|팀계|채널합|전사합|대분류합)$/.test(v) ? "8497B0" : "" })),
+        ...oc.map((v, i) => tc(v, { col: i, rep: 1, c: /^(본부합|부문합|팀계|채널합|전사합|대분류합)$/.test(v) ? "8497B0" : "" })),
         xCell(r, 4, nm, sty({ b, bg, h: "center" })),
         xCell(r, 5, a == null ? "" : a, sty({ b, bg, nf: isR ? "p" : "i" })),   // 금액 26·27 = 정수 표시 (사용자 2026-12-01), 증감만 소수 1자리
         xCell(r, 6, bb == null ? "" : bb, sty({ b, bg, nf: isR ? "p" : "i" })),
