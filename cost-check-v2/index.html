@@ -281,6 +281,22 @@ button{background:var(--accent);border-radius:8px}button.sec{background:#f1f5f9;
     </div>
   </div>
   <div class="card">
+    <h2>☁ 온라인 저장 <small>붙여넣은 자료 · 보관함 · 보고서 메모 · 원유 로우를 비밀번호로 암호화해 비공개 저장소에 보관 (일자별 손익과 같은 비밀번호)</small></h2>
+    <div class="row" style="margin-top:0">
+      <button id="c2Save">☁ 온라인 저장</button>
+      <button class="sec" id="c2Load">☁ 불러오기</button>
+      <button class="sec" id="c2Hist">📜 저장 이력</button>
+      <button class="sec" id="c2Set">⚙ 연결 설정</button>
+    </div>
+    <div id="c2Box" style="display:none;margin-top:8px;padding:10px;border:1px solid #b8c9e8;border-radius:8px;background:#f6f9fe;font-size:12px">
+      <label class="f" id="c2TokL" style="display:none">접속 키 (GitHub 토큰)<input type="password" id="c2Tok" autocomplete="new-password" style="width:100%"></label>
+      <label class="f" style="margin-top:6px">암호화 비밀번호<input type="password" id="c2Pw" autocomplete="off" style="width:100%"></label>
+      <div class="row" style="margin-top:6px"><button id="c2Ok">저장</button><button class="sec" id="c2X">닫기</button></div>
+    </div>
+    <div id="c2HBox" style="display:none;margin-top:8px;padding:10px;border:1px solid #dde6f5;border-radius:8px;font-size:12px"></div>
+    <div class="help" id="c2Msg" style="margin-top:6px">📦 보관함에 저장하면 ☁ 온라인 저장까지 자동 · 다른 PC에서는 ☁ 불러오기로 복원</div>
+  </div>
+  <div class="card">
     <h2>📦 보관함 <small>이 PC 브라우저에 이름 붙여 저장 → 백업 텍스트 없이 바로 불러오기 (가벼움)</small></h2>
     <div class="row" style="margin-top:0"><label class="f" style="flex:1;min-width:240px">저장 이름<input id="arcName" placeholder="예: 27계획 1차 (비우면 날짜·기간으로 자동)"></label><button id="arcSave">📦 지금 자료 보관함에 저장</button></div>
     <div id="arcList"></div>
@@ -3660,6 +3676,9 @@ $("#arcSave").onclick = async () => {
   await idb.set("arcIdx", A);
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
   $("#arcName").value = ""; renderArc(); toast(`📦 '${name}' 보관함에 저장했어요`);
+  // 온라인 연결(비밀번호)돼 있으면 ☁ 온라인 저장까지 자동 (일자별 손익과 같은 방식)
+  if (await c2On()) { const b = $("#arcSave"), t0 = b.textContent; b.disabled = true; b.textContent = "☁ 온라인 저장 중…"; const ok = await c2SaveNow(); b.disabled = false; b.textContent = t0; toast(ok ? `📦 '${name}' 보관 + ☁ 온라인 저장 완료` : "⚠ 보관은 됐는데 ☁ 온라인 저장 실패 — ☁ 카드 메시지 확인"); }
+  else c2Msg("이 PC는 온라인 연결이 안 돼 있어서 ☁ 저장은 안 됐어요 → ⚙ 연결 설정에서 비밀번호 넣으면 다음부터 자동");
 };
 $("#arcList").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
@@ -4040,6 +4059,115 @@ document.addEventListener("change", e => { const t = e.target.closest && e.targe
 document.addEventListener("paste", e => { const t = e.target.closest && e.target.closest("[data-mki]"); if (!t) return; const s = (e.clipboardData || window.clipboardData).getData("text"); if (!/[\t\n]/.test(s.trim())) return; e.preventDefault(); const [k, m] = t.dataset.mki.split("."); const vals = s.replace(/\r/g, "").split("\n").filter(x => x.trim())[0].split("\t"); vals.forEach((x, j) => { const mm = +m + j; if (mm > 12) return; const v = num(x); MKI[k][mm - 1] = cl(x) === "" || v == null ? null : v; }); mkSaveIn(); renderMk(); });
 { const _ss = setStage; setStage = function (s) { _ss(s); if (s == 14) { document.querySelectorAll("#stages button").forEach(b => b.classList.toggle("on", b.dataset.s == 14)); const mb = $("#modeBar"); if (mb) mb.hidden = true; const kb = $("#kpiBar"); if (kb) kb.hidden = true; renderMk(); } }; }
 idb.get("milk").then(x => { if (x && x.v) { MK = x; if (document.body.dataset.stage == 14) renderMk(); } });
+
+/* ---------- ☁ 온라인 저장 (일자별 손익 dc-calc 와 같은 저장소·비밀번호·암호화 방식, 파일만 ver2/save.enc.json) ----------
+   같은 사이트(github.io/dc-calc)라 localStorage dcc_pw·dcc_tok 를 일자별 손익과 같이 씀 → 거기서 연결했으면 여기선 따로 넣을 것 없음 */
+const C2 = { repo: "sshy940102-collab/dc-calc-data", path: "ver2/save.enc.json",
+  keyBlob: '{"app":"dc_calc_enc","v":1,"gz":true,"salt":"cAra/yV8whR+0Eh/NveebQ==","iv":"EtWAOIualcj26vAP","ct":"d6dCfGpD3AGJBs4d5yHw2BOQR4rrAcDek1FwDbmEo+eUciFwPaDCCKR1lQ9dAP67yBh+T6FhbaO8qnRUwyVWYhVWrIQnxwrDzC4RLW41xtQ/pSchnSwivgZpEhkyNWLlkNwpw4+a1SN7CVtpeCCUsTlOt1+occQnyPRSoQrk5P3I6O0="}' };
+const c2ls = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } } };
+const c2Pw = () => c2ls.get("dcc_pw") || "";
+const c2te = new TextEncoder(), c2td = new TextDecoder();
+const c2b64 = u8 => u8b64(u8), c2u8 = s => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+async function c2zip(u8, back) { const s = new Blob([u8]).stream().pipeThrough(back ? new DecompressionStream("gzip") : new CompressionStream("gzip")); return new Uint8Array(await new Response(s).arrayBuffer()); }
+async function c2Key(pw, salt) { const k = await crypto.subtle.importKey("raw", c2te.encode(pw), "PBKDF2", false, ["deriveKey"]); return crypto.subtle.deriveKey({ name: "PBKDF2", salt, iterations: 250000, hash: "SHA-256" }, k, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]); }
+async function c2Enc(obj, pw) {
+  const plain = await c2zip(c2te.encode(JSON.stringify(obj)));
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await c2Key(pw, salt), plain));
+  return JSON.stringify({ app: "dc_calc_enc", v: 1, gz: true, kind: "cc2", saved: obj.saved, salt: c2b64(salt), iv: c2b64(iv), ct: c2b64(ct) });
+}
+async function c2Dec(txt, pw) {
+  const e = JSON.parse(txt); if (!e || e.app !== "dc_calc_enc") throw new Error("저장본 형식이 달라요");
+  let p; try { p = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv: c2u8(e.iv) }, await c2Key(pw, c2u8(e.salt)), c2u8(e.ct))); } catch (x) { throw new Error("비밀번호가 맞지 않아요"); }
+  if (e.gz) p = await c2zip(p, true);
+  return JSON.parse(c2td.decode(p));
+}
+let c2TokCache = null;
+async function c2Tok() {
+  const own = (c2ls.get("dcc_tok") || "").trim(); if (own) return own;
+  if (!c2Pw()) return "";
+  if (c2TokCache && c2TokCache.pw === c2Pw()) return c2TokCache.tok;
+  try { const tok = String(await c2Dec(C2.keyBlob, c2Pw())); c2TokCache = { pw: c2Pw(), tok }; return tok; } catch (e) { return ""; }
+}
+const c2On = async () => !!(c2Pw() && await c2Tok());
+// 원유 로우는 Int8Array·Float64Array 등 → JSON 으로 옮길 때 글자로 바꿨다가 되살림
+const C2TA = { Int8Array, Uint8Array, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array };
+const c2SE = v => ArrayBuffer.isView(v) && C2TA[v.constructor.name] ? { __ta: v.constructor.name, b: c2b64(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)) }
+  : Array.isArray(v) ? v.map(c2SE) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, c2SE(x)])) : v;
+const c2SD = v => v && typeof v === "object" && !Array.isArray(v) && typeof v.__ta === "string" && typeof v.b === "string" && C2TA[v.__ta] ? new C2TA[v.__ta](c2u8(v.b).buffer)
+  : Array.isArray(v) ? v.map(c2SD) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, c2SD(x)])) : v;
+// 이 PC 저장 상태 → 객체: 붙여넣은 자료(in) · 보관함(arcIdx + arc:*) · 보고서 메모 · 원유 로우 + cc2_ 설정
+async function c2SnapGet() {
+  const db = {}, A = (await idb.get("arcIdx")) || [];
+  for (const k of ["in", "rptMemo", "milk", "arcIdx", ...A.map(a => "arc:" + a.id)]) { const v = await idb.get(k); if (v != null) db[k] = c2SE(v); }
+  const lsv = {}; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("cc2_")) lsv[k] = localStorage.getItem(k); } } catch (e) { }
+  return { app: "cc2", ver: 1, saved: new Date().toISOString(), db, ls: lsv };
+}
+async function c2SnapPut(o) {
+  if (!o || o.app !== "cc2" || !o.db) throw new Error("판촉 손익 분석 Ver2 저장본이 아니에요");
+  const old = (await idb.get("arcIdx")) || [];
+  for (const a of old) await idb.del("arc:" + a.id);
+  for (const k of ["in", "rptMemo", "milk", "arcIdx"]) if (!(k in o.db)) await idb.del(k);
+  for (const [k, v] of Object.entries(o.db)) await idb.set(k, c2SD(v));
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith("cc2_")) localStorage.removeItem(k); for (const [k, v] of Object.entries(o.ls || {})) localStorage.setItem(k, v); } catch (x) { }
+}
+const c2Msg = t => { $("#c2Msg").textContent = t; };
+const c2Api = async (accept, init = {}, path = C2.path) => fetch(`https://api.github.com/repos/${C2.repo}/contents/${path}`, { cache: "no-store", ...init, headers: { Authorization: "Bearer " + await c2Tok(), Accept: accept, "X-GitHub-Api-Version": "2022-11-28", ...(init.headers || {}) } });
+const c2Gh = async (url, accept) => fetch("https://api.github.com/repos/" + C2.repo + url, { cache: "no-store", headers: { Authorization: "Bearer " + await c2Tok(), Accept: accept, "X-GitHub-Api-Version": "2022-11-28" } });
+const c2Err = async r => { if (r.status === 401) return "접속 키가 틀렸거나 만료됐어요 (⚙ 연결 설정)"; if (r.status === 403) return "접속 키 권한이 부족해요"; let m = ""; try { m = (await r.json()).message || ""; } catch (x) { } return `GitHub 응답 ${r.status} ${m}`; };
+const c2BoxOpen = () => { $("#c2Pw").value = c2Pw(); $("#c2Tok").value = c2ls.get("dcc_tok") || ""; $("#c2Box").style.display = ""; };
+const c2Ready = async () => { if (await c2On()) return true; c2BoxOpen(); c2Msg(c2Pw() ? "비밀번호가 맞지 않아요 (일자별 손익과 같은 비밀번호)" : "먼저 비밀번호를 넣어주세요 (일자별 손익과 같은 비밀번호)"); return false; };
+async function c2SaveNow() {
+  try {
+    c2Msg("☁ 저장 중…");
+    const snap = await c2SnapGet(), body = await c2Enc(snap, c2Pw());
+    let sha; const m = await c2Api("application/vnd.github+json"); if (m.ok) sha = (await m.json()).sha; else if (m.status !== 404) throw new Error(await c2Err(m));
+    const r = await c2Api("application/vnd.github+json", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: "ver2 save " + snap.saved, content: c2b64(c2te.encode(body)), ...(sha ? { sha } : {}) }) });
+    if (!r.ok) throw new Error(await c2Err(r));
+    const nA = ((await idb.get("arcIdx")) || []).length;
+    c2Msg(`✅ 온라인 저장 완료 ${new Date(snap.saved).toLocaleString("ko-KR")} · ${Math.round(body.length / 1024).toLocaleString()}KB 암호화 · 보관함 ${nA}개 포함`);
+    return true;
+  } catch (e) { c2Msg("❌ 저장 실패: " + e.message); return false; }
+}
+async function c2LoadText(txt, label) {
+  const o = await c2Dec(txt, c2Pw()), A = (o.db && o.db.arcIdx) || [];
+  if (!confirm(`${label}\n(${new Date(o.saved).toLocaleString("ko-KR")} 저장분 · 보관함 ${A.length}개)\n\n지금 이 PC에 있는 자료·보관함·메모·원유 로우를 이 저장본으로 바꿀까요?`)) { c2Msg(""); return; }
+  await c2SnapPut(o); location.reload();
+}
+$("#c2Set").onclick = c2BoxOpen;
+$("#c2X").onclick = () => { $("#c2Box").style.display = "none"; };
+$("#c2Ok").onclick = async () => { c2ls.set("dcc_pw", $("#c2Pw").value); c2TokCache = null; $("#c2Box").style.display = "none"; c2Msg(await c2On() ? "✅ 연결 설정 저장됨 (이 PC · 일자별 손익과 공유)" : "❌ 비밀번호가 맞지 않아요"); };
+$("#c2Save").onclick = async () => { if (!await c2Ready()) return; await c2SaveNow(); };
+$("#c2Load").onclick = async () => {
+  if (!await c2Ready()) return;
+  try {
+    c2Msg("☁ 불러오는 중…");
+    const r = await c2Api("application/vnd.github.raw+json"); if (r.status === 404) throw new Error("아직 온라인 저장본이 없어요"); if (!r.ok) throw new Error(await c2Err(r));
+    await c2LoadText(await r.text(), "온라인 최신 저장본");
+  } catch (e) { c2Msg("❌ 불러오기 실패: " + e.message); }
+};
+$("#c2Hist").onclick = async () => {
+  const box = $("#c2HBox"); if (box.style.display === "") { box.style.display = "none"; return; }
+  if (!await c2Ready()) return;
+  try {
+    c2Msg("📜 이력 불러오는 중…");
+    const r = await c2Gh(`/commits?path=${encodeURIComponent(C2.path)}&per_page=50`, "application/vnd.github+json"); if (!r.ok) throw new Error(await c2Err(r));
+    const items = []; for (const c of await r.json()) { if (/삭제|delete/i.test(c.commit.message)) break; items.push(c); }
+    box.innerHTML = items.length ? `<div style="margin-bottom:6px"><b>저장 이력</b> <span class="muted">(최근 ${items.length}개, 위가 최신)</span></div>`
+      + items.map((c, i) => { const d = esc(new Date(c.commit.author.date).toLocaleString("ko-KR")); return `<div style="display:flex;align-items:center;gap:8px;padding:4px 0;border-top:1px solid #dde6f5"><span style="min-width:170px">${d}</span>${i === 0 ? `<span class="muted">← 현재 최신</span>` : ""}<button class="sec" data-c2sha="${esc(c.sha)}" data-c2lbl="${d}" style="margin-left:auto;padding:2px 10px;font-size:12px">이 시점으로 불러오기</button></div>`; }).join("")
+      : "아직 저장 이력이 없어요";
+    box.style.display = ""; c2Msg("");
+  } catch (e) { c2Msg("❌ 이력 실패: " + e.message); }
+};
+$("#c2HBox").addEventListener("click", async e => {
+  const b = e.target.closest("[data-c2sha]"); if (!b) return;
+  try {
+    c2Msg("☁ 그 시점 저장본 불러오는 중…");
+    const r = await c2Gh(`/contents/${C2.path}?ref=${b.dataset.c2sha}`, "application/vnd.github.raw+json"); if (!r.ok) throw new Error(await c2Err(r));
+    await c2LoadText(await r.text(), b.dataset.c2lbl + " 저장본");
+  } catch (x) { c2Msg("❌ 불러오기 실패: " + x.message); }
+});
+c2On().then(ok => { if (ok) c2Msg("✅ 연결됨 (일자별 손익과 같은 비밀번호) · 📦 보관함에 저장하면 ☁ 온라인 저장까지 자동"); });
 
 /* ---------- 시작 ---------- */
 (async () => {
