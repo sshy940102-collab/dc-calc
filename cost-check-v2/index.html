@@ -2440,6 +2440,74 @@ const rptCK = (m, P, k) => { const e = 1e-9, d = (x, S) => Math.abs(S) > e ? x /
   return d(m.b[k], P.b.S) - d(m.a[k], P.a.S) - (w1 - w0) * r0; };
 /* 비용율 Impact (채널 등 상위 기준 기여도) */
 const rptCI = (m, P) => rptCK(m, P, "C");
+/* ---------- P-MIX 外 / P-MIX (2차 가안 규칙 그대로, 2026-12-18 사용자: PPT 숫자와 같아야 함) ----------
+   묶음 = 채널 안 리뉴얼 연결표 묶음 (연결표에 없으면 SKU 하나)
+   계속 = 묶음 기준: 두 해 매출 있고 부호 같음 · 매출 변화 10배 이내 · 비용율 두 해 모두 |100%| 이내 · 채널 두 해 매출 > 0
+   SKU 효과 = 계속이면 SKU 27 매출 × (묶음 27 비용율 − 묶음 26 비용율), 아니면 0
+   P-MIX 外(%p) = Σ SKU 효과 ÷ 기준 줄 27 매출 · P-MIX = 기여도 − P-MIX 外 (합계 줄은 기여도 대신 자기 Δ비용율) */
+const PMX = { map: undefined };
+function pmxMap() { if (PMX.map === undefined) { try { const s = localStorage.getItem("cc2_pmxLink"); PMX.map = s ? new Map(JSON.parse(s)) : null; } catch (e) { PMX.map = null; } } return PMX.map; }
+const pmxCode = s => { const t = String(s == null ? "" : s).trim(); return t.split(/\s+/)[0] || t; };
+/* 연결표 붙여넣기 (팀원 리뉴얼 연결: 채널 · 소분류 · 대표 제품 · 제품코드 …) → Map("채널\u0001코드" → "채널\u0001대표 제품") */
+function pmxParse(txt) {
+  const rows = String(txt || "").split(/\r?\n/).map(l => l.split("\t")).filter(c => c.some(x => x.trim()));
+  if (!rows.length) return { err: "붙여넣은 내용이 없어요" };
+  const h = rows[0].map(x => x.replace(/\s+/g, "")), fi = re => h.findIndex(x => re.test(x));
+  let ic = fi(/^채널$/), ir = fi(/^대표(제품|코드)?/), ik = fi(/^제품코드$|^코드$|^SKU/i), body = rows.slice(1);
+  if (ic < 0 || ir < 0 || ik < 0) { ic = 0; ir = 2; ik = 3; body = rows; }
+  const map = new Map();
+  for (const c of body) { const ch = (c[ic] || "").trim(), rep = (c[ir] || "").trim(), code = pmxCode(c[ik]); if (ch && rep && code) map.set(ch + "\u0001" + code, ch + "\u0001" + rep); }
+  return map.size ? { map, n: map.size, g: new Set(map.values()).size } : { err: "채널·대표 제품·제품코드 열을 못 찾았어요" };
+}
+/* 잎(채널×SKU 줄)별 { k: 계속?, e: 효과 } — R마다 한 번 */
+function pmxEff(R) {
+  if (R._eff) return R._eff;
+  const X = R.X, I = R.I, mp = pmxMap(), e = 1e-9, G = new Map(), CH = new Map(), info = [];
+  for (const L of X.leaves) {
+    const ch = I.c >= 0 ? String(L.d[I.c]) : "", code = pmxCode(I.sku >= 0 ? L.d[I.sku] : "");
+    const gk = (mp && mp.get(ch + "\u0001" + code)) || ch + "\u0001#" + code, a = rptSum([L], X, R.y0), b = rptSum([L], X, R.y1);
+    let g = G.get(gk); if (!g) G.set(gk, g = { S6: 0, C6: 0, S7: 0, C7: 0 });
+    g.S6 += a.S; g.C6 += a.C; g.S7 += b.S; g.C7 += b.C;
+    let c = CH.get(ch); if (!c) CH.set(ch, c = { S6: 0, S7: 0 }); c.S6 += a.S; c.S7 += b.S;
+    info.push([L, g, c, b.S]);
+  }
+  const ok = (g, c) => Math.abs(g.S6) > e && Math.abs(g.S7) > e && Math.sign(g.S6) === Math.sign(g.S7) && Math.abs(g.S7 / g.S6) <= 10 && Math.abs(g.S6 / g.S7) <= 10
+    && Math.abs(g.C6 / g.S6) <= 1 && Math.abs(g.C7 / g.S7) <= 1 && c.S6 > e && c.S7 > e;
+  const E = new Map();
+  for (const [L, g, c, s7] of info) { const k = ok(g, c); E.set(L, { k, e: k ? s7 * (g.C7 / g.S7 - g.C6 / g.S6) : 0 }); }
+  return R._eff = E;
+}
+/* 줄(잎 묶음 Ls, 지표 m) 의 기준 P 대비 나눔: { ci 기여도, px P-MIX 外, pm P-MIX } (%p 아닌 비율 단위) · P = m 이면 자기 Δ비용율 나눔 */
+function pmxSplit(R, Ls, m, P) {
+  if (!R || P.st || Math.abs(P.b.S) <= 1e-9) return null;
+  const E = pmxEff(R); let s = 0; for (const L of Ls) { const o = E.get(L); if (o) s += o.e; }
+  const ci = P === m ? m.dc : rptCK(m, P, "C"), px = s / P.b.S;
+  return ci == null ? null : { ci, px, pm: ci - px };
+}
+/* 줄 안 SKU 수: 계속 / 그 외 (매출 있는 줄만) */
+function pmxCnt(R, Ls) { const E = pmxEff(R), sk = new Map(); for (const L of Ls) { const o = E.get(L); if (!o) continue; const a = rptSum([L], R.X, R.y0).S, b = rptSum([L], R.X, R.y1).S; if (Math.abs(a) <= 1e-9 && Math.abs(b) <= 1e-9) continue; sk.set(L, o.k); } let k = 0; for (const v of sk.values()) if (v) k++; return { k, x: sk.size - k }; }
+const pmxTip = (R, Ls) => { const c = pmxCnt(R, Ls); return `P-MIX 外 = 계속 SKU ${c.k}개의 비용율 변화 (27 매출 × Δ율, 리뉴얼은 연결표 묶음 기준) · 신규·종료·제외 ${c.x}개는 전부 P-MIX${pmxMap() ? "" : " · ⚠ 연결표 없음: 리뉴얼 SKU가 따로 잡혀 P-MIX가 커질 수 있음"}`; };
+/* 🔗 연결표 칸 (보고서 위 도구줄) — 한 번 붙여넣으면 이 PC 브라우저에 저장 */
+function pmxBox() {
+  const mp = pmxMap(), n = mp ? mp.size : 0, g = mp ? new Set(mp.values()).size : 0;
+  return `<details id="pmxBox" style="display:inline-block;position:relative;margin-left:6px"${PMX._open ? " open" : ""}><summary style="cursor:pointer;list-style:none;padding:4px 10px;border-radius:6px;border:1px solid #cbd5e1;${n ? "" : "background:#fef3c7;color:#92400e;font-weight:600"}">🔗 연결표 ${n ? `${n}줄` : "없음"}</summary>
+    <div style="position:absolute;z-index:30;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.15);padding:8px 10px;width:460px;font-size:12px;color:#0f172a">
+      <div class="muted" style="margin-bottom:4px">리뉴얼 연결표 (채널 · 소분류 · 대표 제품 · 제품코드 …) 를 머리글째 붙여넣고 저장 → P-MIX 外 계산에서 같은 묶음 SKU를 하나로 봐요. 이 PC 브라우저에 저장돼서 한 번만 넣으면 돼요.${n ? `<br>지금: ${n}개 코드 · ${g}개 묶음` : ""}</div>
+      <textarea id="pmxTa" style="width:100%;height:120px;font-size:11px" placeholder="엑셀에서 연결표 전체 복사 → 여기 붙여넣기"></textarea>
+      <div style="margin-top:6px;display:flex;gap:6px"><button id="pmxSave" style="padding:2px 10px;font-size:12px">저장</button>${n ? '<button class="sec" id="pmxClr" style="padding:2px 10px;font-size:12px">지우기</button>' : ""}</div></div></details>`;
+}
+function pmxApply(mp) {
+  try { if (mp) localStorage.setItem("cc2_pmxLink", JSON.stringify([...mp])); else localStorage.removeItem("cc2_pmxLink"); } catch (e) { toast("저장 실패: " + e.message); return; }
+  PMX.map = mp || null; RPT.data = null; PMX._open = false;
+  renderRpt(); if (typeof renderRs === "function") renderRs();
+}
+document.addEventListener("click", e => {
+  const t = e.target; if (!t || !t.id) return;
+  if (t.id === "pmxSave") { const p = pmxParse(($("#pmxTa") || {}).value); if (p.err) { toast(p.err); return; } pmxApply(p.map); toast(`연결표 저장: ${p.n}개 코드 · ${p.g}개 묶음`); }
+  else if (t.id === "pmxClr") { if (confirm("연결표를 지울까요? (리뉴얼 SKU가 따로 잡혀요)")) { pmxApply(null); toast("연결표 지움"); } }
+});
+document.addEventListener("toggle", e => { if (e.target && e.target.id === "pmxBox") PMX._open = e.target.open; }, true);
+/* ---------- P-MIX end ---------- */
 /* SKU IN·OUT: 줄 안 SKU(채널 기준)를 IN(26 매출 없음)·OUT(27 매출 없음)·유지로 나눠 매출·CM 증감 (세 개 합 = 줄 증감) */
 function rptIO(n) {
   if (n._io) return n._io;
@@ -2498,30 +2566,32 @@ function renderRpt() {
   rptSelBox();
   const base = R.rows.filter(n => rptPass(n, true)), cnt = k => base.filter(n => rptFk(n, k)).length;
   $("#rptChips").innerHTML = [["all", "전체"], ["D", "진단 ①②③"], ["1", "①"], ["2", "②"], ["3", "③"], ["G", "추진방향"], ["W", "검증필요"], ["E", "기타"], ["NX", "신규·종료·매출없음"], ["IO", "🔄 SKU IN·OUT 있음"]].map(([k, n]) => `<button class="${RPT.f === k ? "on" : "sec"}" data-rptf="${k}">${n} ${cnt(k)}</button>`).join("");
-  $("#rptProg").innerHTML = (R.ex ? `<span class="neg" style="font-weight:600">🚫 제외 중: ${esc(R.ex)} (숫자에서 빼고 계산)</span> · ` : "") + `<span id="rptPg1">${rptProg()}</span>` + (R.mon ? ` · <span class="muted">${esc(yl(R.y0))} ${R.nA}개월 vs ${esc(yl(R.y1))} ${R.nB}개월 누계${R.nA !== R.nB ? ' <span class="neg">⚠ 개월수 다름</span>' : ""}</span>` : "") + (rptSp() ? "" : ` · <span class="neg">⚠ DC·장려금 분리 열이 없어 ${rptDp() ? "차감율·판관비율" : "비용율"}로 표시</span>`);
+  $("#rptProg").innerHTML = (R.ex ? `<span class="neg" style="font-weight:600">🚫 제외 중: ${esc(R.ex)} (숫자에서 빼고 계산)</span> · ` : "") + (pmxMap() ? "" : `<span style="color:#92400e;font-weight:600" title="🔗 연결표에 팀원 리뉴얼 연결표를 한 번 붙여넣으면 PPT(2차 가안)와 같은 P-MIX 外 / P-MIX가 나와요">⚠ 연결표 없음: P-MIX 外 / P-MIX가 PPT와 다를 수 있음</span> · `) +`<span id="rptPg1">${rptProg()}</span>` + (R.mon ? ` · <span class="muted">${esc(yl(R.y0))} ${R.nA}개월 vs ${esc(yl(R.y1))} ${R.nB}개월 누계${R.nA !== R.nB ? ' <span class="neg">⚠ 개월수 다름</span>' : ""}</span>` : "") + (rptSp() ? "" : ` · <span class="neg">⚠ DC·장려금 분리 열이 없어 ${rptDp() ? "차감율·판관비율" : "비용율"}로 표시</span>`);
   const rows = R.rows.filter(n => rptPass(n));
   const rate = (a, b, d) => `${p1(a)}→${p1(b)}<span class="sub${d != null && d > 5e-5 ? " neg" : ""}">${fPP(d)}</span>`;
-  const mcell = (m, ci, vi) => `<td class="n">${fN(m.a.S)}→${fN(m.b.S)}<span class="sub${m.dS < -0.05 ? " neg" : ""}">${m.st === "N" ? "신규" : m.st === "X" ? "종료" : g1(m.gS)} (${fD1(m.dS)})</span></td><td class="n">${rate(m.c0, m.c1, m.dc)}${ci == null ? "" : `<span class="sub${ci > 5e-5 ? " neg" : ""}" title="기여도 = 채널 Δ비용율 중 이 항목 몫 (비중 반영, 대분류 합 = 채널 Δ)">기여도 ${fPP(ci)}</span>`}</td><td class="n">${rate(m.v0, m.v1, m.dv)}${vi == null ? "" : `<span class="sub${vi > 5e-5 ? " neg" : ""}" title="기여도 = 채널 Δ원가율 중 이 항목 몫 (비중 반영, 대분류 합 = 채널 Δ)">기여도 ${fPP(vi)}</span>`}</td><td class="n">${fN(m.a.M)}→${fN(m.b.M)}<span class="sub${m.dM < -0.05 ? " neg" : ""}">${fD1(m.dM)}</span></td><td class="n">${p1(m.m0)}→${p1(m.m1)}<span class="sub${m.dm != null && m.dm < -5e-5 ? " neg" : ""}">${fPP(m.dm)}</span></td>
+  // P-MIX 外 / P-MIX (2026-12-18 사용자): 기여도 아래 한 줄 · 합계 줄(기여도 없음)은 자기 Δ비용율을 나눔 · 마우스 = 계속 SKU 수
+  const pmxS = (sp, Ls) => sp ? `<span class="sub" title="${esc(pmxTip(R, Ls))}">P-MIX外 ${fPP2(sp.px)} · P-MIX ${fPP2(sp.pm)}</span>` : "";
+  const mcell = (m, ci, vi, sp, Ls) => `<td class="n">${fN(m.a.S)}→${fN(m.b.S)}<span class="sub${m.dS < -0.05 ? " neg" : ""}">${m.st === "N" ? "신규" : m.st === "X" ? "종료" : g1(m.gS)} (${fD1(m.dS)})</span></td><td class="n">${rate(m.c0, m.c1, m.dc)}${ci == null ? "" : `<span class="sub${ci > 5e-5 ? " neg" : ""}" title="기여도 = 채널 Δ비용율 중 이 항목 몫 (비중 반영, 대분류 합 = 채널 Δ)">기여도 ${fPP(ci)}</span>`}${pmxS(sp, Ls)}</td><td class="n">${rate(m.v0, m.v1, m.dv)}${vi == null ? "" : `<span class="sub${vi > 5e-5 ? " neg" : ""}" title="기여도 = 채널 Δ원가율 중 이 항목 몫 (비중 반영, 대분류 합 = 채널 Δ)">기여도 ${fPP(vi)}</span>`}</td><td class="n">${fN(m.a.M)}→${fN(m.b.M)}<span class="sub${m.dM < -0.05 ? " neg" : ""}">${fD1(m.dM)}</span></td><td class="n">${p1(m.m0)}→${p1(m.m1)}<span class="sub${m.dm != null && m.dm < -5e-5 ? " neg" : ""}">${fPP(m.dm)}</span></td>
     <td class="n">${m.st ? "-" : `${fD1(m.eS)} / ${fD1(m.eC)} / ${fD1(m.eV)}`}</td>`;
-  $("#rptVw").innerHTML = `<span class="muted">보는 기준</span>${[["org", "조직 기준"], ["prd", "제품 기준(전사)"]].map(([k, t]) => `<button class="${R.vw === k ? "on" : "sec"}" data-rvw="${k}">${t}</button>`).join("")}<span style="width:10px"></span><span class="muted">단위</span>${[["big", "대분류"], ["sm", "소분류"]].map(([k, t]) => `<button class="${R.un === k ? "on" : "sec"}" data-run="${k}"${k === "sm" && R.I.sm < 0 ? " disabled" : ""}>${t}</button>`).join("")}<span style="width:10px"></span>${rptExBox(R)}`;
+  $("#rptVw").innerHTML = `<span class="muted">보는 기준</span>${[["org", "조직 기준"], ["prd", "제품 기준(전사)"]].map(([k, t]) => `<button class="${R.vw === k ? "on" : "sec"}" data-rvw="${k}">${t}</button>`).join("")}<span style="width:10px"></span><span class="muted">단위</span>${[["big", "대분류"], ["sm", "소분류"]].map(([k, t]) => `<button class="${R.un === k ? "on" : "sec"}" data-run="${k}"${k === "sm" && R.I.sm < 0 ? " disabled" : ""}>${t}</button>`).join("")}<span style="width:10px"></span>${rptExBox(R)}${pmxBox()}`;
   const H = [], chain = rptChain(R), autoO = chain.some(c => c[1]);
   for (const n of rows) {
     const oc = rptOrgCells(n), mm = rptMemo(n.key), im = rptImp(n), isO = autoO || RPT.open.has(n.key), kb = rptBase(n);
-    H.push(`<tr class="lv${n.lv}" data-rk="${esc(n.key)}"><td><span class="dg d${n.dg}">${esc(rptDgTxt(n))}</span></td>${oc.map((v, i) => `<td>${n.lv === 4 && i === 3 ? `<span class="tg">${isO ? "▾" : "▸"}</span> ` : ""}${esc(v)}</td>`).join("")}${n.lv === 4 ? mcell(n.m, rptCK(n.m, n.parent.m, "C"), rptCK(n.m, n.parent.m, "V")) : mcell(n.m)}
+    H.push(`<tr class="lv${n.lv}" data-rk="${esc(n.key)}"><td><span class="dg d${n.dg}">${esc(rptDgTxt(n))}</span></td>${oc.map((v, i) => `<td>${n.lv === 4 && i === 3 ? `<span class="tg">${isO ? "▾" : "▸"}</span> ` : ""}${esc(v)}</td>`).join("")}${n.lv === 4 ? mcell(n.m, rptCK(n.m, n.parent.m, "C"), rptCK(n.m, n.parent.m, "V"), pmxSplit(R, n.L, n.m, n.parent.m), n.L) : mcell(n.m, null, null, pmxSplit(R, n.L, n.m, n.m), n.L)}
       <td class="tl">${rptLines(n).filter(Boolean).map(esc).join("<br>")}</td><td class="tl">${[im.t[0], im.t[1], im.t[2], im.t[4]].filter(t => t && !/^(매출효과|비용효과)$/.test(t)).map(esc).join("<br>")}</td><td class="tl">${rptIOTxt(n).filter(Boolean).map(esc).join("<br>")}</td>
       <td class="memo">${(a => a.length ? `<div class="auto" title="자동: 증감 큰 소분류부터, 합이 줄 증감 ±10% 안에 들 때까지 (최대 3개) · 비용 = 기여도 %p">${a.map(esc).join("<br>")}</div>` : "")(rptAuto(n))}<textarea data-mk="${esc(n.key)}" placeholder="사유·전략 작성 (엑셀에 빨간 글자)">${esc(mm.t)}</textarea></td><td style="text-align:center"><input type="checkbox" data-ck="${esc(n.key)}"${mm.ok ? " checked" : ""}></td></tr>`);
     if (n.lv === 4 && isO) {
       // 드릴: 조직 기준 = 소분류 → 세분류 → SKU (소분류 단위면 세분류 → SKU) / 제품 기준 = 채널(팀·부문) → SKU · 목록 조회로 고른 값은 자동 펼침
       const ord = (x, y) => n.m.dM >= 0 ? y.m.dM - x.m.dM : x.m.dM - y.m.dM;
       const sku = (Ls, pad) => { for (const q of rptKids(Ls, R.I.sku, R.X).sort(ord))
-        H.push(`<tr class="dd2"><td></td><td colspan="3"></td><td style="padding-left:${pad}px">· ${q.m.st === "N" ? "[신규] " : q.m.st === "X" ? "[종료] " : ""}${esc(q.k)}</td>${mcell(q.m, rptCK(q.m, kb, "C"), rptCK(q.m, kb, "V"))}<td class="tl">${rptLines({ m: q.m }).filter(Boolean).map(esc).join("<br>")}</td><td colspan="4"></td></tr>`); };
+        H.push(`<tr class="dd2"><td></td><td colspan="3"></td><td style="padding-left:${pad}px">· ${q.m.st === "N" ? "[신규] " : q.m.st === "X" ? "[종료] " : ""}${esc(q.k)}</td>${mcell(q.m, rptCK(q.m, kb, "C"), rptCK(q.m, kb, "V"), pmxSplit(R, q.L, q.m, kb), q.L)}<td class="tl">${rptLines({ m: q.m }).filter(Boolean).map(esc).join("<br>")}</td><td colspan="4"></td></tr>`); };
       const walk = (Ls, d, pk) => {
         if (d >= chain.length) return sku(Ls, 14 + 16 * d);
         const [ix, selV, mk] = chain[d];
         const deep = chain.slice(d + 1).filter(c => c[1]);   // 아래 단계에서 고른 값이 있으면 그걸 가진 줄만
         for (const s of rptKids(Ls, ix, R.X).filter(s => (!selV || s.k === selV) && deep.every(c => s.L.some(L => L.d[c[0]] === c[1]))).sort(ord)) {
           const sk = pk + "\u0002" + s.k, so = !!selV || RPT.open.has(sk) || (d + 1 < chain.length && !!chain[d + 1][1]);
-          H.push(`<tr class="dd${d ? " dd3" : ""}" data-rk="${esc(sk)}" style="cursor:pointer"><td></td><td colspan="3"></td><td style="padding-left:${6 + 16 * d}px"><span class="tg">${so ? "▾" : "▸"}</span> ${mk}${esc(s.k)}</td>${mcell(s.m, rptCK(s.m, kb, "C"), rptCK(s.m, kb, "V"))}<td class="tl">${rptLines({ m: s.m }).filter(Boolean).map(esc).join("<br>")}</td><td colspan="4"></td></tr>`);
+          H.push(`<tr class="dd${d ? " dd3" : ""}" data-rk="${esc(sk)}" style="cursor:pointer"><td></td><td colspan="3"></td><td style="padding-left:${6 + 16 * d}px"><span class="tg">${so ? "▾" : "▸"}</span> ${mk}${esc(s.k)}</td>${mcell(s.m, rptCK(s.m, kb, "C"), rptCK(s.m, kb, "V"), pmxSplit(R, s.L, s.m, kb), s.L)}<td class="tl">${rptLines({ m: s.m }).filter(Boolean).map(esc).join("<br>")}</td><td colspan="4"></td></tr>`);
           if (so) walk(s.L, d + 1, sk);
         }
       };
@@ -2537,7 +2607,7 @@ const rptSave = () => { clearTimeout(rptSaveT); rptSaveT = setTimeout(() => idb.
 const BDI = { T: 1, t: 2, h: 3, hb: 4 };
 function xStyleBook() {
   const fonts = [], fills = [], xfs = [], fm = new Map(), fl = new Map(), xm = new Map();
-  const NF = { t: 0, n: 164, p: 165, pp: 166, dn: 167, dp: 168, i: 169, di: 170 };
+  const NF = { t: 0, n: 164, p: 165, pp: 166, dn: 167, dp: 168, i: 169, di: 170, pp2: 171 };   // pp2 = %p 소수 2자리 (P-MIX 外 / P-MIX, PPT와 같은 자리수)
   const font = (b, c, sz) => { const k = [b ? 1 : 0, c || "", sz || 10].join(); if (!fm.has(k)) { fm.set(k, fonts.length); fonts.push(`<font>${b ? "<b/>" : ""}<sz val="${sz || 10}"/>${c ? `<color rgb="FF${c}"/>` : ""}<name val="맑은 고딕"/><family val="3"/></font>`); } return fm.get(k); };
   const fill = c => { if (!c) return 0; if (!fl.has(c)) { fl.set(c, fills.length + 2); fills.push(`<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/><bgColor indexed="64"/></patternFill></fill>`); } return fl.get(c); };
   font(0, "", 10);
@@ -2548,7 +2618,7 @@ function xStyleBook() {
   const B = bl("top", "medium", "1F3864") + bl("top", "thin", "8EA9DB") + bl("top", "thin", "D9DEE7") + bl("bottom", "medium", "1F3864");
   const xml = () => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<numFmts count="7"><numFmt numFmtId="169" formatCode="#,##0"/><numFmt numFmtId="170" formatCode="[&gt;=0.5]+#,##0;[&lt;=-0.5]-#,##0;0"/><numFmt numFmtId="164" formatCode="#,##0.0"/><numFmt numFmtId="165" formatCode="0.0%"/><numFmt numFmtId="166" formatCode="[&gt;=0.05]+0.0&quot;%p&quot;;[&lt;=-0.05]-0.0&quot;%p&quot;;0.0&quot;%p&quot;"/><numFmt numFmtId="167" formatCode="[&gt;=0.05]+#,##0.0;[&lt;=-0.05]-#,##0.0;0.0"/><numFmt numFmtId="168" formatCode="[&gt;=0.0005]+0.0%;[&lt;=-0.0005]-0.0%;0.0%"/></numFmts>
+<numFmts count="8"><numFmt numFmtId="171" formatCode="[&gt;=0.005]+0.00&quot;%p&quot;;[&lt;=-0.005]-0.00&quot;%p&quot;;0.00&quot;%p&quot;"/><numFmt numFmtId="169" formatCode="#,##0"/><numFmt numFmtId="170" formatCode="[&gt;=0.5]+#,##0;[&lt;=-0.5]-#,##0;0"/><numFmt numFmtId="164" formatCode="#,##0.0"/><numFmt numFmtId="165" formatCode="0.0%"/><numFmt numFmtId="166" formatCode="[&gt;=0.05]+0.0&quot;%p&quot;;[&lt;=-0.05]-0.0&quot;%p&quot;;0.0&quot;%p&quot;"/><numFmt numFmtId="167" formatCode="[&gt;=0.05]+#,##0.0;[&lt;=-0.05]-#,##0.0;0.0"/><numFmt numFmtId="168" formatCode="[&gt;=0.0005]+0.0%;[&lt;=-0.0005]-0.0%;0.0%"/></numFmts>
 <fonts count="${fonts.length}">${fonts.join("")}</fonts>
 <fills count="${fills.length + 2}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fills.join("")}</fills>
 <borders count="5"><border><left/><right/><top/><bottom/><diagonal/></border>${B}</borders>
@@ -2599,7 +2669,7 @@ function rptXlsx(onlyShown) {
   const list = onlyShown ? R.rows.filter(n => rptPass(n)) : R.rows;
   const y0 = yl(R.y0), y1 = yl(R.y1), base = ($("#rptBase") && $("#rptBase").value.trim()) || `${y0} vs ${y1}`;
   // 열 순서 (임원 보고용): 조직·지표 → 숫자(26·27·증감·증감율·기여도) → 진단 → 증감분석(작성) → 근거(Impact·내용·비용세부·IN/OUT) → 관리(확인·구분)
-  const head = [...rptHead(R), "지표", y0, y1, "증감", "증감율", "기여도(%p)", "진단", "증감분석", "Impact", "Impact 내용", "비용세부항목", "SKU IN·OUT", "확인", "구분"], nC = head.length;
+  const head = [...rptHead(R), "지표", y0, y1, "증감", "증감율", "기여도(%p)", "P-MIX 外(%p)", "P-MIX(%p)", "진단", "증감분석", "Impact", "Impact 내용", "비용세부항목", "SKU IN·OUT", "확인", "구분"], nC = head.length;   // P-MIX 2열 (2026-12-18 사용자): 비용(%) 줄만, 합 = 기여도 (제품 줄) / 증감 (합계 줄)
   const X = [], hr = 3; let r = hr;
   X.push(`<row r="1" ht="24" customHeight="1">${xCell(1, 0, R.vw === "prd" ? `□ ${y0} 대비 ${y1} ${R.un === "sm" ? "Sub-category" : "Category"} x ${R.md === "b" ? "Division" : R.md === "t" ? "Team" : "Account"} 분석 (전사 제품 기준)` : `□ ${y0} 대비 ${y1} ${R.md === "b" ? "Division" : R.md === "t" ? "Team" : "Account"} x ${R.un === "sm" ? "Sub-category" : "Category"} 분석`, sty({ b: 1, sz: 14, c: "1F3864" }))}</row>`);
   X.push(`<row r="2" ht="18" customHeight="1">${xCell(2, 0, `(기준 : ${base} / 단위 : 백만,%${R.ex ? ` / 제외 : ${R.ex}` : ""})`, sty({ c: R.ex ? "C00000" : "5B6577" }))}</row>`);
@@ -2609,16 +2679,16 @@ function rptXlsx(onlyShown) {
   const bStart = [];
   // 글자 잘림 방지 (사용자 2026-12-01): 글 칸 폭 = 실제 글 길이에 맞춤 (상한까지), 상한 넘는 칸만 글자 축소(shrinkToFit)
   const vw = s => { let w = 0; for (const ch of String(s == null ? "" : s)) w += /[ㄱ-힝一-鿿]/.test(ch) ? 1.85 : /[①-⑳↑↓·→▸○%]/.test(ch) ? 1.6 : 1.1; return w; };
-  const TX = new Map(), W1 = [10, 10, 12, 14, 9, 10, 10, 9, 8, 9, 19, 40, 9, 95, 40, 52, 5, 7], HG1 = [10, 14, 15, 16, 17];
+  const TX = new Map(), W1 = [10, 10, 12, 14, 9, 10, 10, 9, 8, 9, 9, 9, 19, 40, 9, 95, 40, 52, 5, 7], HG1 = [12, 16, 17, 18, 19];
   // 증감분석(L)·Impact 내용(N) = 폭 고정 + 줄바꿈 (넓으면 A4 폭 맞춤 배율이 작아져 글씨가 작아짐, 사용자 2026-12-01) → 줄 높이는 글 길이로 미리 계산
-  const WR = { 11: 44, 13: 62 };
-  const CAP = { 0: 22, 1: 22, 2: 24, 3: 34, 11: WR[11], 13: WR[13], 14: 70, 15: 80 }, MIN = { 0: 10.5, 1: 10, 2: 10, 3: 12, 11: WR[11], 13: WR[13], 14: 20, 15: 20 }, mx = {};
+  const WR = { 13: 44, 15: 62 };
+  const CAP = { 0: 22, 1: 22, 2: 24, 3: 34, 13: WR[13], 15: WR[15], 16: 70, 17: 80 }, MIN = { 0: 10.5, 1: 10, 2: 10, 3: 12, 13: WR[13], 15: WR[15], 16: 20, 17: 20 }, mx = {};
   for (const n of list) {
     const mm = rptMemo(n.key), au = rptAuto(n), ml = (mm.t || "").split(/\r?\n/).map(s => s.trim()).filter(Boolean), room = 5 - au.length;   // 증감분석 = 자동 줄(검정) 먼저 + 작성 메모(빨강) 남은 줄에, 넘치면 마지막 줄에 " / "로 이어 붙임
     const t = { oc: rptOrgCells(n), lines: rptLines(n), im: rptImp(n), mm, io: rptIOTxt(n), memoL: [...au, ...(ml.length > room ? [...ml.slice(0, room - 1), ml.slice(room - 1).join(" / ")] : ml)], auN: au.length };
     TX.set(n, t);
     const upd = (c, arr) => { for (const v of arr) mx[c] = Math.max(mx[c] || 0, vw(v) * 1.12 + 2.5); };   // 굵은 글씨(합계 줄)·엑셀 실제 폭 여유
-    t.oc.forEach((v, i) => upd(i, [v])); upd(11, t.memoL); upd(13, t.im.t); upd(14, t.lines); upd(15, t.io);
+    t.oc.forEach((v, i) => upd(i, [v])); upd(13, t.memoL); upd(15, t.im.t); upd(16, t.lines); upd(17, t.io);
   }
   head.forEach((h, c) => { if (CAP[c] != null) mx[c] = Math.max(mx[c] || 0, vw(h) + 1.5); });
   for (const c in CAP) W1[c] = Math.round(Math.max(MIN[c], Math.min(CAP[c], mx[c] || MIN[c])) * 1.08 * 10) / 10;   // 엑셀이 폭을 약 7% 작게 잡음 (맑은 고딕 기준 실측)
@@ -2634,7 +2704,7 @@ function rptXlsx(onlyShown) {
   const bH = [];
   for (const n of list) {
     bStart.push(r + 1); bH.push(0);
-    const m = n.m, bg = LVBG[n.lv], b = n.lv < 4 ? 1 : 0, { oc, lines, im, mm, io, memoL, auN } = TX.get(n), ciX = n.lv === 4 ? [null, rptCK(n.m, n.parent.m, "C") * 100, rptCK(n.m, n.parent.m, "V") * 100, null, null] : [];
+    const m = n.m, bg = LVBG[n.lv], b = n.lv < 4 ? 1 : 0, { oc, lines, im, mm, io, memoL, auN } = TX.get(n), ciX = n.lv === 4 ? [null, rptCK(n.m, n.parent.m, "C") * 100, rptCK(n.m, n.parent.m, "V") * 100, null, null] : [], spX = pmxSplit(R, n.L, n.m, n.lv === 4 ? n.parent.m : n.m);
     met.forEach(([nm, k, isR], j) => { r++;
       const sty = o => sty0(j === 0 ? Object.assign({}, o, { bd: BDL[n.lv] }) : o);   // 묶음 첫 줄 위에만 가로선
       const hide = j > 0, tc = (v, o) => xCell(r, o.col, v, sty({ b, bg, h: o.h || "center", c: hide && o.rep ? (bg || "FFFFFF") : o.c, sh: shk(o.col, v) }));
@@ -2650,22 +2720,23 @@ function rptXlsx(onlyShown) {
         xCell(r, 7, d, sty({ b, bg, nf: isR ? "pp" : "di", c: sgn(d != null && (k === "c" || k === "v") ? -d : d, isR ? 0.05 : 0.5) })),   // 총매출·공헌이익 증감 = 정수 (사용자 2026-12-03, 보고용) · 셀 값은 원값 그대로
         xCell(r, 8, gr, sty({ b, bg, nf: "dp", h: typeof gr === "number" ? "general" : "center", c: sgn(gr, 0.0005) })),
         xCell(r, 9, ciX[j] == null ? "" : ciX[j], sty({ b, bg, nf: "pp", c: ciX[j] == null ? "" : sgn(-ciX[j]) })),
-        xCell(r, 10, rptDgTxt(n), sty({ b, bg: DGBG[n.dg] || bg, h: "center", c: hide ? (DGBG[n.dg] || bg || "FFFFFF") : (n.dg === "G" ? "2E7D32" : DGBG[n.dg] ? "C00000" : "") })),
-        ...(j < auN ? (w => [xCell(r, 11, w.t || "", sty({ bg, h: "left", c: "", q: 1, w: 1, sz: w.sz }))])(wrapT(11, memoL[j])) : [xCell(r, 11, memoL[j] || "", sty({ bg, h: "left", c: "C00000", q: 1, w: 1, sz: nLn(11, memoL[j]) > 2 ? 8 : undefined }))]),   // quotePrefix = 엑셀 '- 처럼 텍스트 고정 (편집 시 수식으로 안 바뀜)
-        xCell(r, 12, im.v[j] == null ? "" : im.v[j], sty({ b, bg, nf: "dn", c: sgn(im.v[j]) })),
-        (w => xCell(r, 13, w.t || "", sty({ bg, h: "left", c: "404040", w: 1, sz: w.sz })))(wrapT(13, im.t[j])),
-        xCell(r, 14, lines[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(14, lines[j]) })),
-        xCell(r, 15, io[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(15, io[j]) })),
-        tc(mm.ok ? "○" : "", { col: 16, rep: 1 }),
-        tc(RPT_LV[n.lv], { col: 17, rep: 1, c: "7F7F7F" })];
+        ...[spX && j === 1 ? spX.px * 100 : null, spX && j === 1 ? spX.pm * 100 : null].map((v, q) => xCell(r, 10 + q, v == null ? "" : v, sty({ b, bg, nf: "pp2", c: v == null ? "" : sgn(-v, 0.005) }))),
+        xCell(r, 12, rptDgTxt(n), sty({ b, bg: DGBG[n.dg] || bg, h: "center", c: hide ? (DGBG[n.dg] || bg || "FFFFFF") : (n.dg === "G" ? "2E7D32" : DGBG[n.dg] ? "C00000" : "") })),
+        ...(j < auN ? (w => [xCell(r, 13, w.t || "", sty({ bg, h: "left", c: "", q: 1, w: 1, sz: w.sz }))])(wrapT(13, memoL[j])) : [xCell(r, 13, memoL[j] || "", sty({ bg, h: "left", c: "C00000", q: 1, w: 1, sz: nLn(13, memoL[j]) > 2 ? 8 : undefined }))]),   // quotePrefix = 엑셀 '- 처럼 텍스트 고정 (편집 시 수식으로 안 바뀜)
+        xCell(r, 14, im.v[j] == null ? "" : im.v[j], sty({ b, bg, nf: "dn", c: sgn(im.v[j]) })),
+        (w => xCell(r, 15, w.t || "", sty({ bg, h: "left", c: "404040", w: 1, sz: w.sz })))(wrapT(15, im.t[j])),
+        xCell(r, 16, lines[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(16, lines[j]) })),
+        xCell(r, 17, io[j] || "", sty({ bg, h: "left", c: "404040", sh: shk(17, io[j]) })),
+        tc(mm.ok ? "○" : "", { col: 18, rep: 1 }),
+        tc(RPT_LV[n.lv], { col: 19, rep: 1, c: "7F7F7F" })];
       const ht = rowHt(); bH[bH.length - 1] += ht;
       X.push(`<row r="${r}" ht="${ht}" customHeight="1">${cells.join("")}</row>`); });
   }
-  // A4 가로 인쇄 (사용자 2026-12-01): K 진단 · O~R 비용세부항목·SKU IN·OUT·확인·구분 = 그룹으로 접어 둠 (화면에선 + 눌러 펼침, 접힌 채 인쇄하면 빠짐)
+  // A4 가로 인쇄 (사용자 2026-12-01): M 진단 · Q~T 비용세부항목·SKU IN·OUT·확인·구분 = 그룹으로 접어 둠 (화면에선 + 눌러 펼침, 접힌 채 인쇄하면 빠짐)
   const sh1 = xSheet(X, nC, r, hr, W1, false, 9, HG1, xBreaks(W1, HG1, 9, bStart, r, bH, 24 + 18 + 30, 30));   // 묶음(5줄)이 페이지 사이에서 안 잘리게
   // 시트2: 제품 줄 아래 상세 (조직 기준 = 소분류·세분류·SKU / 제품 기준 = 채널(팀·부문)·SKU), 평평한 표 — 열 값은 그 묶음 안 값이 하나면 표시
   const sp = rptSp(), dp = rptDp(), I = R.I, kbl = R.vw === "prd" ? "제품" : R.md === "b" ? "부문" : R.md === "t" ? "팀" : "채널";
-  const h2 = ["부문", "팀", "채널", "대분류", "소분류", "세분류", "SKU", "단계", "SKU 구분", `진단(${R.X.dims[R.ci] || "대분류"})`, `매출 ${y0}`, `매출 ${y1}`, "매출 증감", "증감율", `비용율 ${y0}`, `비용율 ${y1}`, "비용율 증감", `비용율 기여도(${kbl})`,
+  const h2 = ["부문", "팀", "채널", "대분류", "소분류", "세분류", "SKU", "단계", "SKU 구분", `진단(${R.X.dims[R.ci] || "대분류"})`, `매출 ${y0}`, `매출 ${y1}`, "매출 증감", "증감율", `비용율 ${y0}`, `비용율 ${y1}`, "비용율 증감", `비용율 기여도(${kbl})`, "P-MIX 外", "P-MIX",
     ...(sp ? ["DC율 증감", "장려금율 증감", "판관비율 증감"] : dp ? ["차감율 증감", "판관비율 증감"] : []), `원가율 ${y0}`, `원가율 ${y1}`, "원가율 증감", `원가율 기여도(${kbl})`, `CM ${y0}`, `CM ${y1}`, "CM 증감", `CM율 ${y0}`, `CM율 ${y1}`, "CM율 증감", "매출효과", "비용효과", "원가효과"];
   const X2 = []; let r2 = 1;
   X2.push(`<row r="1" ht="30" customHeight="1">${h2.map((h, i) => xCell(1, i, h, sty({ b: 1, c: "FFFFFF", bg: "1F3864", h: "center", w: 1 }))).join("")}</row>`);
@@ -2674,7 +2745,7 @@ function rptXlsx(onlyShown) {
   const line2 = (n, Ls, step, m, bg, top) => { r2++; const kb = rptBase(n), st = (nf, v) => sty({ bg, nf, bd: top ? "h" : undefined, c: nf === "dn" || nf === "di" || nf === "pp" || nf === "dp" ? (v == null || Math.abs(v) < (nf === "dp" ? 0.0005 : nf === "di" ? 0.5 : 0.05) ? "" : v < 0 ? "C00000" : "2E7D32") : "" });
     const gr = m.st === "N" ? "신규" : m.st === "X" ? "종료" : m.gS;
     const vals = [[one(Ls, I.b), "t"], [one(Ls, I.t), "t"], [one(Ls, I.c), "t"], [one(Ls, I.big), "t"], [one(Ls, I.sm), "t"], [one(Ls, I.se), "t"], [step === "SKU" ? one(Ls, I.sku) : "", "t"], [step, "t"], [step === "SKU" ? (m.st === "N" ? "IN" : m.st === "X" ? "OUT" : "유지") : "", "t"], [rptDgTxt(n), "t"], [r1v(m.a.S), "i"], [r1v(m.b.S), "i"], [r1v(m.dS), "di"], [gr, "dp"],
-      [m.c0, "p"], [m.c1, "p"], [pp(m.dc), "pp"], [pp(rptCK(m, kb, "C")), "pp"], ...(sp ? [[pp(m.dq), "pp"], [pp(m.dj), "pp"], [pp(m.dp), "pp"]] : dp ? [[pp(m.dd), "pp"], [pp(m.dp), "pp"]] : []),
+      [m.c0, "p"], [m.c1, "p"], [pp(m.dc), "pp"], [pp(rptCK(m, kb, "C")), "pp"], ...(q => [[q ? pp(q.px) : null, "pp2"], [q ? pp(q.pm) : null, "pp2"]])(pmxSplit(R, Ls, m, kb)), ...(sp ? [[pp(m.dq), "pp"], [pp(m.dj), "pp"], [pp(m.dp), "pp"]] : dp ? [[pp(m.dd), "pp"], [pp(m.dp), "pp"]] : []),
       [m.v0, "p"], [m.v1, "p"], [pp(m.dv), "pp"], [pp(rptCK(m, kb, "V")), "pp"], [r1v(m.a.M), "i"], [r1v(m.b.M), "i"], [r1v(m.dM), "di"], [m.m0, "p"], [m.m1, "p"], [pp(m.dm), "pp"], [m.st ? null : r1v(m.eS), "dn"], [m.st ? null : r1v(m.eC), "dn"], [m.st ? null : r1v(m.eV), "dn"]];
     X2.push(`<row r="${r2}">${vals.map(([v, nf], i) => xCell(r2, i, v, nf === "t" ? sty({ bg, h: "left", b: top ? 1 : 0, bd: top ? "h" : undefined }) : st(nf, typeof v === "number" ? v : null))).join("")}</row>`); };
   const byK = (x, y) => String(x.k).localeCompare(String(y.k), "ko", { numeric: true });
@@ -2875,7 +2946,7 @@ function rsList() {
   const tops = R.rows.filter(n => n.lv === 1).length ? R.rows.filter(n => n.lv === 1) : R.rows.filter(n => n.lv === 2);
   const nm = x => x.lv === 1 ? x.org[0] : x.lv === 2 ? x.org[1] : x.org[2];
   const ent = (n, top) => { const kids = kidsOf(n), sc = rptChg(top ? n.m : n.parent.m, kids.map(x => ({ k: nm(x), m: x.m })));   // 팀 줄은 부문 기준 → 채널 몫 합 = 그 팀 기여도
-    return { n, top, name: nm(n) + (top ? " (합)" : ""), ci: top ? [null, n.m.dc, n.m.dv, null, null] : [null, rptCK(n.m, n.parent.m, "C"), rptCK(n.m, n.parent.m, "V"), null, null], sc, im: rptImp(n, sc), lines: rptLines(n), key: "S|" + n.key }; };
+    return { n, top, name: nm(n) + (top ? " (합)" : ""), sp: pmxSplit(R, n.L, n.m, top ? n.m : n.parent.m), ci: top ? [null, n.m.dc, n.m.dv, null, null] : [null, rptCK(n.m, n.parent.m, "C"), rptCK(n.m, n.parent.m, "V"), null, null], sc, im: rptImp(n, sc), lines: rptLines(n), key: "S|" + n.key }; };
   const out = []; for (const t of tops) { out.push(ent(t, true)); for (const k of kidsOf(t)) out.push(ent(k, false)); }
   return out;
 }
@@ -2895,18 +2966,18 @@ function renderRs() {
       const v = rsVal(m, k, isR), f = isR ? p1 : fN, fd = isR ? fPP : fD1;
       const bad = isR ? (k === "m" ? v.d < -5e-5 : v.d > 5e-5) : v.d < -0.05;
       H.push(`<tr class="${e.top ? "b1" : ""}${j === 0 ? " g0" : ""}">${j === 0 ? `<td class="k" rowspan="5">${esc(e.name)}</td>` : ""}<td>${nm}</td><td class="n">${f(v.a)}</td><td class="n">${f(v.b)}</td><td class="n${bad ? " neg" : ""}">${v.d == null ? "-" : fd(v.d)}</td><td class="n">${isR ? "-" : typeof v.gr === "string" ? v.gr : g1(v.gr)}</td>
-        <td class="n${e.ci[j] != null && e.ci[j] > 5e-5 ? " neg" : ""}">${e.ci[j] != null ? fPP(e.ci[j]) : ""}</td>
+        <td class="n${e.ci[j] != null && e.ci[j] > 5e-5 ? " neg" : ""}">${e.ci[j] != null ? fPP(e.ci[j]) : ""}</td>${[0, 1].map(q => { const v = j === 1 && e.sp ? (q ? e.sp.pm : e.sp.px) : null; return `<td class="n${v != null && v > 5e-5 ? " neg" : ""}"${v != null ? ` title="${esc(pmxTip(R, e.n.L))}"` : ""}>${v != null ? fPP2(v) : ""}</td>`; }).join("")}
         ${j === 0 ? `<td rowspan="5"><span class="dg d${e.n.dg}">${esc(rptDgTxt(e.n))}</span></td>` : ""}<td class="tl">${esc(e.lines[j] || "")}</td>
         <td class="n">${e.im.v[j] == null ? "" : fD1(e.im.v[j])}</td><td class="tl">${esc(e.im.t[j] || "")}</td>
         ${j === 0 ? `<td class="memo" rowspan="5"><textarea data-mk="${esc(e.key)}" style="height:110px" placeholder="증감분석 작성">${esc(mm.t)}</textarea></td>` : ""}</tr>`);
     });
   }
-  out.innerHTML = `<table class="rpt rs"><thead><tr><th>구분</th><th>지표</th><th>${esc(yl(R.y0))}</th><th>${esc(yl(R.y1))}</th><th>증감</th><th>증감율</th><th title="기여도 = 부문 Δ비용율·Δ원가율 중 그 팀 몫 (비중 반영, 팀 합 = 부문) · 부문 줄 = 부문 Δ율 자체">기여도(%p)</th><th>진단</th><th>비용세부항목</th><th>Impact</th><th>Impact 내용</th><th>증감분석 (작성)</th></tr></thead><tbody>${H.join("")}</tbody></table>`;
+  out.innerHTML = `<table class="rpt rs"><thead><tr><th>구분</th><th>지표</th><th>${esc(yl(R.y0))}</th><th>${esc(yl(R.y1))}</th><th>증감</th><th>증감율</th><th title="기여도 = 부문 Δ비용율·Δ원가율 중 그 팀 몫 (비중 반영, 팀 합 = 부문) · 부문 줄 = 부문 Δ율 자체">기여도(%p)</th><th title="2차 가안 규칙: 계속 SKU의 비용율 변화 (리뉴얼은 연결표 묶음) · 합 P-MIX 外 + P-MIX = 기여도">P-MIX 外</th><th title="기여도 − P-MIX 外 (구성 변화·신규·종료)">P-MIX</th><th>진단</th><th>비용세부항목</th><th>Impact</th><th>Impact 내용</th><th>증감분석 (작성)</th></tr></thead><tbody>${H.join("")}</tbody></table>`;
 }
 function rsXlsx() {
   const R = rptData("c"), S = xStyleBook(), sty = S.sty, sty0 = S.sty, E = rsList();
   const y0 = yl(R.y0), y1 = yl(R.y1), base = ($("#rptBase") && $("#rptBase").value.trim()) || `${y0} 1~9월 Actual + 10~12월 계획, ${y1} 사업계획 최종`;
-  const head = ["구분", "지표", y0, y1, "증감", "증감율", "기여도(%p)", "진단", "증감분석", "Impact", "Impact 내용", "비용세부항목", "레벨"], nC = head.length;
+  const head = ["구분", "지표", y0, y1, "증감", "증감율", "기여도(%p)", "P-MIX 外(%p)", "P-MIX(%p)", "진단", "증감분석", "Impact", "Impact 내용", "비용세부항목", "레벨"], nC = head.length;
   const X = [], hr = 3; let r = hr;
   X.push(`<row r="1" ht="24" customHeight="1">${xCell(1, 0, `□ ${y0} 대비 ${y1} 부문·팀 요약`, sty({ b: 1, sz: 14, c: "1F3864" }))}</row>`);
   X.push(`<row r="2" ht="18" customHeight="1">${xCell(2, 0, `(기준 : ${base} / 단위 : 백만,%)`, sty({ c: "5B6577" }))}</row>`);
@@ -2930,15 +3001,16 @@ function rsXlsx() {
         xCell(r, 4, d, sty({ b, bg, nf: isR ? "pp" : "dn", c: sgn(dd) })),
         xCell(r, 5, isR ? "" : v.gr == null ? "-" : v.gr, sty({ b, bg, nf: "dp", h: typeof v.gr === "number" ? "general" : "center", c: sgn(v.gr, 0.0005) })),
         xCell(r, 6, ci == null ? "" : ci, sty({ b, bg, nf: "pp", c: sgn(ci == null ? null : -ci) })),
-        xCell(r, 7, rptDgTxt(e.n), sty({ b, bg: DGBG[e.n.dg] || bg, h: "center", c: hide ? (DGBG[e.n.dg] || bg || "FFFFFF") : (e.n.dg === "G" ? "2E7D32" : DGBG[e.n.dg] ? "C00000" : "") })),
-        xCell(r, 8, memoL[j] || "", sty({ bg, h: "left", q: 1 })),
-        xCell(r, 9, e.im.v[j] == null ? "" : e.im.v[j], sty({ b, bg, nf: "dn", c: sgn(e.im.v[j]) })),
-        xCell(r, 10, e.im.t[j] || "", sty({ bg, h: "left", c: "404040" })),
-        xCell(r, 11, e.lines[j] || "", sty({ bg, h: "left", c: "404040" })),
-        xCell(r, 12, e.top ? "부문" : "팀", sty({ bg, h: "center", c: hide ? (bg || "FFFFFF") : "7F7F7F" }))];
+        ...[0, 1].map(q => { const v = j === 1 && e.sp ? (q ? e.sp.pm : e.sp.px) * 100 : null; return xCell(r, 7 + q, v == null ? "" : v, sty({ b, bg, nf: "pp2", c: sgn(v == null ? null : -v, 0.005) })); }),
+        xCell(r, 9, rptDgTxt(e.n), sty({ b, bg: DGBG[e.n.dg] || bg, h: "center", c: hide ? (DGBG[e.n.dg] || bg || "FFFFFF") : (e.n.dg === "G" ? "2E7D32" : DGBG[e.n.dg] ? "C00000" : "") })),
+        xCell(r, 10, memoL[j] || "", sty({ bg, h: "left", q: 1 })),
+        xCell(r, 11, e.im.v[j] == null ? "" : e.im.v[j], sty({ b, bg, nf: "dn", c: sgn(e.im.v[j]) })),
+        xCell(r, 12, e.im.t[j] || "", sty({ bg, h: "left", c: "404040" })),
+        xCell(r, 13, e.lines[j] || "", sty({ bg, h: "left", c: "404040" })),
+        xCell(r, 14, e.top ? "부문" : "팀", sty({ bg, h: "center", c: hide ? (bg || "FFFFFF") : "7F7F7F" }))];
       X.push(`<row r="${r}">${cells.join("")}</row>`); });
   }
-  const sh = xSheet(X, nC, r, hr, [16, 9, 10, 10, 9, 8, 9, 19, 40, 9, 95, 40, 6]);
+  const sh = xSheet(X, nC, r, hr, [16, 9, 10, 10, 9, 8, 9, 9, 9, 19, 40, 9, 95, 40, 6]);
   return { blob: xBook([{ name: "보고서(부문)", ...sh }], S.xml()), n: E.length, sheet: sh.xml };
 }
 /* ---------- 📥 보고서 엑셀 (운영방향 양식): 부문별 시트 · 부문 합 블록 + 팀 블록 (지표 5줄) · Account = 팀 안 채널 묶음 (매출 증감 / 비용율 기여도 %p / 공헌이익 증감) · Product = 빈칸 ----------
@@ -2960,7 +3032,7 @@ function rbRound(vals) {
 }
 /* 팀(또는 부문) 노드 P의 Account 줄 (최대 5) : [{nm, m}] */
 function rbAcc(P, kids, nmOf, rule, keepOrd) {
-  const R = rptData("c"), mk = (nm, Ls) => ({ nm, m: rptM(rptSum(Ls, R.X, R.y0), rptSum(Ls, R.X, R.y1)) });
+  const R = rptData("c"), mk = (nm, Ls) => ({ nm, L: Ls, m: rptM(rptSum(Ls, R.X, R.y0), rptSum(Ls, R.X, R.y1)) });
   let out;
   if (rule) {
     const G = rule.map(([nm, re]) => ({ nm, re, L: [], n: 0 }));
@@ -2973,16 +3045,24 @@ function rbAcc(P, kids, nmOf, rule, keepOrd) {
       const rest = ks.filter(k => !keep.has(k));
       ks = [...ks.filter(k => keep.has(k)), { ...mk("기타", rest.flatMap(k => k.L)), etc: 1 }];
     }
-    out = ks.map(k => ({ nm: k.nm, m: k.m, etc: k.etc }));
+    out = ks.map(k => ({ nm: k.nm, m: k.m, etc: k.etc, L: k.L }));
     if (!keepOrd) out.sort((a, b) => (a.etc ? 1 : 0) - (b.etc ? 1 : 0) || b.m.b.S - a.m.b.S);   // 부문 블록(팀 줄)은 아래 팀 블록 순서 그대로
   }
   out = out.filter(o => rptLive(o.m));
   if (out.length > 5) {   // 규칙상 거의 없음: 5번째부터 기타로 합산
     const sm = A => { const o = z8(); for (const x of A) for (const k in o) o[k] += x[k] || 0; return o; }, rest = out.slice(4);
-    out = [...out.slice(0, 4), { nm: "기타", m: rptM(sm(rest.map(o => o.m.a)), sm(rest.map(o => o.m.b))) }];
+    out = [...out.slice(0, 4), { nm: "기타", L: rest.flatMap(o => o.L || []), m: rptM(sm(rest.map(o => o.m.a)), sm(rest.map(o => o.m.b))) }];
   }
   const ci = P.m.st ? out.map(() => null) : rbRound(out.map(o => rptCK(o.m, P.m, "C") * 100));   // 신규·종료 블록은 비용율 증감 자체가 없어 기여도 생략
-  return out.map((o, i) => ({ ...o, ci: ci[i], txt: `${o.nm}${o.m.st === "N" ? " [신규]" : o.m.st === "X" ? " [종료]" : ""} (매출 ${fD(o.m.dS)}${ci[i] == null ? "" : ` / 비용율 ${(ci[i] > 0 ? "+" : "") + ci[i].toFixed(1)}%p`} / 공헌이익 ${fD(o.m.dM)})` }));
+  return out.map((o, i) => { const sp = ci[i] == null ? null : pmxSplit(R, o.L || [], o.m, P.m), a = { ...o, ci: ci[i], px: sp ? sp.px * 100 : null }; a.txt = rbAccTxt(a); return a; });
+}
+/* Account 글: 비용율 기여도 뒤 괄호 = P-MIX 外 / P-MIX (2026-12-18 사용자, 0.1 반올림 · P-MIX = 기여도 − P-MIX 外 라서 합이 맞음) */
+const rbPP = v => (v > 0 ? "+" : "") + v.toFixed(1);
+function rbAccTxt(o) {
+  let c = "";
+  if (o.ci != null) { const x = o.px == null ? null : Math.round(o.px * 10) / 10, y = x == null ? null : Math.round((o.ci - x) * 10) / 10;
+    c = ` / 비용율 ${rbPP(o.ci)}%p` + (x == null ? "" : ` (P-MIX外 ${rbPP(x)} / P-MIX ${rbPP(y)})`); }
+  return `${o.nm}${o.m.st === "N" ? " [신규]" : o.m.st === "X" ? " [종료]" : ""} (매출 ${fD(o.m.dS)}${c} / 공헌이익 ${fD(o.m.dM)})`;
 }
 function rbXlsx() {
   const R = rptData("c"), S = xStyleBook(), sty = S.sty;
@@ -3004,7 +3084,7 @@ function rbXlsx() {
       acc: rbAcc(B, teams, t => t.org[1], null, true) }];
     teams.forEach((t, i) => blocks.push({ n: t, top: false, name: t.org[1], ci: [null, tC[i], tV[i], null, null], acc: rbAcc(t, R.rows.filter(c => c.lv === 3 && c.parent === t), c => c.org[2], ruleOf(t)) }));
     // 부문 블록 Account 비용율 = 왼쪽 팀 기여도와 같은 숫자로 고정
-    blocks[0].acc.forEach(a => { const i = teams.findIndex(t => rbNm(t.org[1]) === a.nm); if (i >= 0) { a.ci = tC[i]; a.txt = a.txt.replace(/비용율 [^ ]+%p/, `비용율 ${(tC[i] > 0 ? "+" : "") + tC[i].toFixed(1)}%p`); } });
+    blocks[0].acc.forEach(a => { const i = teams.findIndex(t => rbNm(t.org[1]) === a.nm); if (i >= 0) { a.ci = tC[i]; a.txt = rbAccTxt(a); } });
     for (const bk of blocks) {
       const m = bk.n.m, bg = bk.top ? "DCE6F2" : "", b = bk.top ? 1 : 0, r0 = r + 1;
       RS_MET.forEach(([nm, k, isR], j) => { r++;
