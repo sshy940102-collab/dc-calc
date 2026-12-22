@@ -71,6 +71,14 @@ table.tmt tr.drill td:first-child{cursor:pointer;color:#0369a1}
 .mfchips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .mfsel{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:4px 0 8px}
 .mfsel select{min-width:120px}
+.mfm{display:inline-block;position:relative;vertical-align:middle}
+.mfm>summary{cursor:pointer;list-style:none;padding:3px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:#0f172a;min-width:120px;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mfm>summary::-webkit-details-marker{display:none}
+.mfmb{position:absolute;z-index:40;top:calc(100% + 4px);left:0;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.18);padding:8px;width:420px;color:#0f172a}
+.mfmt{display:flex;gap:6px;align-items:center}.mfmt input{flex:1;min-width:0}
+.mfml{max-height:320px;overflow:auto;display:flex;flex-direction:column;gap:3px;margin-top:6px}
+.mfml label{display:flex;gap:6px;align-items:flex-start;font-size:12px;cursor:pointer}
+.mfml label[hidden]{display:none}
 .mfwrap{position:relative;max-width:1100px}
 .mfwrap svg{width:100%;height:auto;display:block}
 .mfgrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -2761,13 +2769,23 @@ function rptXlsx(onlyShown) {
 }
 
 /* ---------- 6 월별 흐름 분석: 26 vs 27 1~12월 (전체 달, 2단계 기간 무관) ---------- */
-const MF = { k: "S", sel: ["", "", "", "", "", "", ""], view: "one", ks: ["S", "C", "M", "Mr"] };   // view one = 단일(26 vs 27 선) / grid = 종합(지표별 칸, 월별 증감 막대)
+const MF = { k: "S", sel: ["", "", "", "", "", [], []], view: "one", ks: ["S", "C", "M", "Mr"] };   // view one = 단일(26 vs 27 선) / grid = 종합(지표별 칸, 월별 증감 막대)
 function mfKeys() {   // [키, 이름, 율?] · DC·장려금 분리 자료면 DC율·장려금율, 아니면 차감율
   const sp = rptSp(), dp = rptDp();
   return [["S", "매출", 0], ...(sp ? [["Q", "DC율", 1], ["J", "장려금율", 1]] : dp ? [["D", "차감율", 1]] : []), ...(sp || dp ? [["P", "판관비율", 1]] : []), ["C", "비용율", 1], ["V", "원가율", 1], ["M", "공헌이익", 0], ["Mr", "공헌이익율", 1]];
 }
 function mfIdx(X) { const I = rptIdx(X); return [I.b, I.t, I.c, I.big, I.sm, I.se, I.sku]; }   // 부문·팀·채널·대분류·소분류·세분류·SKU (세분류 없으면 -1 → 건너뜀)
-function mfLeaves(X, upto) { const ix = mfIdx(X); return X.leaves.filter(L => ix.every((i, k) => k >= upto || !MF.sel[k] || i < 0 || L.d[i] === MF.sel[k])); }
+// 세분류(5)·SKU(6)는 여러 개 선택 (배열, 빈 배열 = 전체) — 2026-12-22 사용자 요청
+const mfOk = (s, v) => Array.isArray(s) ? (!s.length || s.includes(v)) : (!s || v === s);
+function mfLeaves(X, upto) { const ix = mfIdx(X); return X.leaves.filter(L => ix.every((i, k) => k >= upto || i < 0 || mfOk(MF.sel[k], L.d[i]))); }
+function mfMulti(k, label, opts) {
+  const sel = MF.sel[k], n = sel.length, q = String((MF._q || {})[k] || "").toLowerCase();
+  const sum = n ? (n === 1 ? sel[0] : `${n}개 선택`) : "전체";
+  return `<span class="muted mfmw">${esc(label)} <details class="mfm" data-mfm="${k}"${MF._open === k ? " open" : ""}><summary title="${esc(sel.join(", "))}">${esc(sum)} ▾</summary><div class="mfmb">
+    <div class="mfmt"><input type="search" placeholder="검색" data-mfq="${k}" value="${esc((MF._q || {})[k] || "")}"><button class="sec" data-mfall="${k}">보이는 것 전체 선택</button><button class="sec" data-mfclr="${k}">해제</button></div>
+    <div class="mfml">${opts.map(o => `<label${q && !String(o).toLowerCase().includes(q) ? " hidden" : ""}><input type="checkbox" data-mfc="${k}" value="${esc(o)}"${sel.includes(o) ? " checked" : ""}> <span>${esc(o)}</span></label>`).join("")}</div></div></details></span>`;
+}
+function mfReset(k) { for (let j = k + 1; j < 7; j++) MF.sel[j] = j >= 5 ? [] : ""; }
 /* 연도 y의 1~12월 값 (자료 없는 달 = null) + 연간(있는 달 합 기준) */
 function mfSeries(Ls, X, y, key) {
   const have = new Set(monthsOf(X, y)), k = key === "Mr" ? "M" : key, isR = key !== "S" && key !== "M";
@@ -2792,6 +2810,7 @@ function renderMf() {
   if (!isMonthly(X)) { W.innerHTML = '<div class="empty">월별(1~12월) 자료일 때만 볼 수 있어요</div>'; ["#mfSel", "#mfChips", "#mfLg", "#mfTbl"].forEach(s => $(s).innerHTML = ""); return; }
   const ix = mfIdx(X), nm = ["부문", "팀", "채널", "대분류", "소분류", "세분류", "SKU"];
   $("#mfSel").innerHTML = ix.map((i, k) => { if (i < 0) return ""; const opts = [...new Set(mfLeaves(X, k).map(L => L.d[i]))].sort((a, b) => String(a).localeCompare(String(b), "ko", { numeric: true }));
+    if (k >= 5) { if (!Array.isArray(MF.sel[k])) MF.sel[k] = MF.sel[k] ? [MF.sel[k]] : []; MF.sel[k] = MF.sel[k].filter(o => opts.includes(o)); return mfMulti(k, X.dims[i] || nm[k], opts); }
     if (MF.sel[k] && !opts.includes(MF.sel[k])) MF.sel[k] = "";
     return `<label class="muted">${esc(X.dims[i] || nm[k])} <select data-mfs="${k}"${k === 6 ? ' style="max-width:260px"' : ""}><option value="">전체</option>${opts.map(o => `<option value="${esc(o)}"${o === MF.sel[k] ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`; }).join("");
   const K = mfKeys(); if (!K.some(x => x[0] === MF.k)) MF.k = "S";
@@ -2838,7 +2857,20 @@ function renderMf() {
     ${row(la, A.ms.map(fv), fv(A.tot))}${row(lb, B.ms.map(fv), fv(B.tot))}${row("증감", A.ms.map((a, i) => dCell(a, B.ms[i])), dCell(A.tot, B.tot), "tot")}
   </tbody></table><div class="muted" style="font-size:11px;margin-top:4px">연간 = 자료 있는 달 합계 기준 (${esc(la)} ${A.n}개월 · ${esc(lb)} ${B.n}개월)${isR ? " · 율은 월 합계 금액 ÷ 월 합계 매출" : ""} · 빨간 글자 = 불리한 방향 (비용·원가율은 ↑, 매출·공헌이익은 ↓)</div>`;
 }
-document.addEventListener("change", e => { const s = e.target.closest && e.target.closest("[data-mfs]"); if (!s) return; const k = +s.dataset.mfs; MF.sel[k] = s.value; for (let j = k + 1; j < 7; j++) MF.sel[j] = ""; renderMf(); });
+document.addEventListener("change", e => { const s = e.target.closest && e.target.closest("[data-mfs]"); if (!s) return; const k = +s.dataset.mfs; MF.sel[k] = s.value; mfReset(k); MF._open = null; renderMf(); });
+// 다중 선택 (세분류·SKU): 체크 → 합산, 검색은 다시 그리지 않고 목록만 숨김 (입력 포커스 유지)
+document.addEventListener("change", e => { const c = e.target.closest && e.target.closest("[data-mfc]"); if (!c) return; const k = +c.dataset.mfc, a = MF.sel[k] = Array.isArray(MF.sel[k]) ? MF.sel[k] : [];
+  const i = a.indexOf(c.value); if (c.checked && i < 0) a.push(c.value); if (!c.checked && i >= 0) a.splice(i, 1); mfReset(k); MF._open = k; renderMf(); });
+document.addEventListener("input", e => { const q = e.target.closest && e.target.closest("[data-mfq]"); if (!q) return; const k = +q.dataset.mfq, t = q.value.trim().toLowerCase(); (MF._q = MF._q || {})[k] = q.value;
+  q.closest(".mfmb").querySelectorAll(".mfml label").forEach(l => l.hidden = !!t && !l.textContent.toLowerCase().includes(t)); });
+document.addEventListener("click", e => {
+  const b = e.target.closest && e.target.closest("[data-mfall],[data-mfclr]");
+  if (b) { e.preventDefault(); const k = +(b.dataset.mfall ?? b.dataset.mfclr), a = MF.sel[k] = Array.isArray(MF.sel[k]) ? MF.sel[k] : [];
+    if (b.dataset.mfall != null) b.closest(".mfmb").querySelectorAll(".mfml label:not([hidden]) input").forEach(x => { if (!a.includes(x.value)) a.push(x.value); }); else a.length = 0;
+    mfReset(k); MF._open = k; renderMf(); return; }
+  if (MF._open != null && !(e.target.closest && e.target.closest(".mfm"))) { document.querySelectorAll(".mfm[open]").forEach(d => d.open = false); MF._open = null; }
+});
+document.addEventListener("toggle", e => { const d = e.target; if (!d.classList || !d.classList.contains("mfm")) return; const k = +d.dataset.mfm; if (d.open) MF._open = k; else if (MF._open === k) MF._open = null; }, true);
 /* 종합 (사용자 확정 2026-11-25): 그래프 한 장, 0선 위 + / 아래 −, 금액(매출·공헌이익) = 증감율 % 막대, 율 지표 = 증감 %p 꺾은선 → 한 축(%) */
 const MF_COL = { S: "#2563eb", M: "#0d9488", Q: "#db2777", J: "#a16207", D: "#db2777", P: "#65a30d", C: "#ea580c", V: "#475569", Mr: "#7c3aed" };
 function renderMfMix(X, K, Ls) {   // 종합 (사용자 확정): 1~12월 실제 값, 금액 = 막대(왼쪽 축 백만원), 율 = 꺾은선(오른쪽 축 %), 26 연하게·27 진하게, 0선 아래 = 마이너스
